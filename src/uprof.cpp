@@ -1,0 +1,487 @@
+﻿#include "uprof.h"
+#include <windows.h>
+#undef min
+#undef max
+#include <shlwapi.h>
+#include <fstream>
+#include <sstream>
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <cstdarg>
+#include <cstdio>
+
+#pragma comment(lib, "shlwapi.lib")
+
+static const wchar_t* kUProfExe =
+    L"C:\\Program Files\\AMD\\AMDuProf\\bin\\AMDuProfPcm.exe";
+
+// uProf mangles non-ASCII paths into OEM bytes and then cannot open them, so
+// every path handed to it stays pure ASCII.
+// uProf cannot open paths with non-ASCII characters, so its working directory
+// must be plain ASCII. %LOCALAPPDATA% is the conventional per-user location and
+// keeps the app out of system directories.
+static std::wstring WorkRoot() {
+    static std::wstring cached;
+    if (!cached.empty()) return cached;
+
+    wchar_t buf[MAX_PATH] = { 0 };
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH)) {
+        cached = std::wstring(buf) + L"\\PerfMonitor";
+    } else {
+        cached = L"C:\\ProgramData\\PerfMonitor";
+    }
+    CreateDirectoryW(cached.c_str(), nullptr);
+    return cached;
+}
+
+static std::wstring WorkFile(const wchar_t* name) {
+    return WorkRoot() + L"\\" + name;
+}
+
+// Pulls the most relevant error line out of the newest round's captured output.
+static std::string ReadUProfError() {
+    std::wstring newest;
+    FILETIME best{};
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(WorkFile(L"uprof_round_*.log").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return "";
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (CompareFileTime(&fd.ftLastWriteTime, &best) > 0) {
+            best = fd.ftLastWriteTime;
+            newest = WorkRoot() + L"\\" + fd.cFileName;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (newest.empty()) return "";
+
+    std::ifstream f(newest);
+    if (!f) return "";
+    std::string line, errLine;
+    while (std::getline(f, line)) {
+        if (line.find("FATAL") != std::string::npos ||
+            line.find("[ERROR]") != std::string::npos) {
+            // Strip ANSI colour escapes that uProf emits.
+            std::string clean;
+            for (size_t i = 0; i < line.size(); ++i) {
+                if (line[i] == 0x1B) {
+                    while (i < line.size() && line[i] != 'm') ++i;
+                    continue;
+                }
+                clean.push_back(line[i]);
+            }
+            errLine = clean;
+        }
+    }
+    return errLine;
+}
+
+static void LogLine(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf_s(buf, sizeof(buf), _TRUNCATE, fmt, ap);
+    va_end(ap);
+
+    static std::string logPath;
+    if (logPath.empty()) {
+        std::wstring w = WorkFile(L"app.log");
+        logPath.assign(w.begin(), w.end());
+    }
+    FILE* fp = nullptr;
+    if (fopen_s(&fp, logPath.c_str(), "a") == 0 && fp) {
+        fprintf(fp, "%s\n", buf);
+        fclose(fp);
+    }
+}
+
+static std::string Trim(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+static std::vector<std::string> SplitCsv(const std::string& line) {
+    std::vector<std::string> out;
+    std::string cur;
+    std::stringstream ss(line);
+    while (std::getline(ss, cur, ',')) out.push_back(Trim(cur));
+    if (!line.empty() && line.back() == ',') out.push_back("");
+    return out;
+}
+
+static std::wstring ExeDir() {
+    wchar_t buf[MAX_PATH];
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    PathRemoveFileSpecW(buf);
+    return buf;
+}
+
+static bool StageConfig(std::wstring& outConf, std::wstring& err) {
+    std::wstring src = ExeDir() + L"\\res\\uprof_zen2_0x71.conf";
+    if (GetFileAttributesW(src.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        err = L"Missing res\\uprof_zen2_0x71.conf next to the executable.";
+        return false;
+    }
+    std::wstring dst = WorkFile(L"uprof_zen2_0x71.conf");
+    if (GetFileAttributesW(dst.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!CopyFileW(src.c_str(), dst.c_str(), FALSE)) {
+            err = L"Cannot stage uProf config to " + dst;
+            return false;
+        }
+    }
+    outConf = dst;
+    return true;
+}
+
+// uProf emits a preamble, then a LEVEL row naming the aggregation blocks
+// ("Core-0".."Core-5", "System (Aggregated)"), then a METRIC row naming columns.
+// Metric names repeat once per block, so columns are resolved as
+// [block start, next block start) ranges. L3 metrics exist only in the system
+// block (L3 is CCX-granular); IPC and utilization are per-core only.
+bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
+                        int& cores, std::string& diag) {
+    out.clear();
+    diag.clear();
+
+    std::ifstream f(csvPath);
+    if (!f) { diag = "cannot open csv"; return false; }
+
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(f, line)) lines.push_back(line);
+    if (lines.empty()) { diag = "empty csv"; return false; }
+
+    // uProf labels the per-core blocks "Core-N" when -c selects cores, and
+    // "cpu:N" when only -A core is used. Both layouts are accepted.
+    int levelRow = -1;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        bool hasCore = lines[i].find("Core-0") != std::string::npos ||
+                       lines[i].find("cpu:0") != std::string::npos;
+        if (hasCore && lines[i].find("System (Aggregated)") != std::string::npos) {
+            levelRow = (int)i;
+            break;
+        }
+    }
+    if (levelRow < 0) { diag = "no level row"; return false; }
+
+    auto level = SplitCsv(lines[levelRow]);
+    std::vector<std::pair<std::string, int>> blocks;
+    for (size_t i = 0; i < level.size(); ++i)
+        if (!level[i].empty()) blocks.push_back({ level[i], (int)i });
+    if (blocks.empty()) { diag = "no blocks"; return false; }
+
+    int metricRow = -1;
+    for (size_t i = levelRow + 1; i < lines.size(); ++i) {
+        if (lines[i].find("IPC (Sys + User)") != std::string::npos) {
+            metricRow = (int)i;
+            break;
+        }
+    }
+    if (metricRow < 0) { diag = "no metric row"; return false; }
+
+    auto metric = SplitCsv(lines[metricRow]);
+
+    auto blockEnd = [&](size_t bi) -> int {
+        return (bi + 1 < blocks.size()) ? blocks[bi + 1].second : (int)metric.size();
+    };
+    auto findIn = [&](int s, int e, const char* name) -> int {
+        for (int i = s; i < e && i < (int)metric.size(); ++i)
+            if (metric[i] == name) return i;
+        return -1;
+    };
+
+    int sysStart = -1, sysEnd = -1;
+    std::map<int, std::pair<int, int>> coreRanges;
+    for (size_t bi = 0; bi < blocks.size(); ++bi) {
+        const std::string& nm = blocks[bi].first;
+        int s = blocks[bi].second, e = blockEnd(bi);
+        if (nm.rfind("System", 0) == 0) {
+            if (sysStart < 0) { sysStart = s; sysEnd = e; }
+        } else if (nm.rfind("Core-", 0) == 0) {
+            try { coreRanges[std::stoi(nm.substr(5))] = { s, e }; } catch (...) {}
+        } else if (nm.rfind("cpu:", 0) == 0) {
+            try { coreRanges[std::stoi(nm.substr(4))] = { s, e }; } catch (...) {}
+        }
+    }
+    if (sysStart < 0) { diag = "no system block"; return false; }
+    if (coreRanges.empty()) { diag = "no core blocks"; return false; }
+
+    int cL3M = findIn(sysStart, sysEnd, "L3 Miss");
+    int cL3P = findIn(sysStart, sysEnd, "L3 Miss %");
+    int cL3L = findIn(sysStart, sysEnd, "Ave L3 Miss Latency");
+
+    std::map<int, int> coreUtilCol, coreIpcCol;
+    for (auto& kv : coreRanges) {
+        int cu = findIn(kv.second.first, kv.second.second, "Utilization (%)");
+        int ci = findIn(kv.second.first, kv.second.second, "IPC (Sys + User)");
+        if (cu >= 0) coreUtilCol[kv.first] = cu;
+        if (ci >= 0) coreIpcCol[kv.first] = ci;
+    }
+    if (coreUtilCol.empty()) { diag = "no utilization columns"; return false; }
+    if ((int)coreUtilCol.size() > cores) cores = (int)coreUtilCol.size();
+
+    char dbg[256];
+    sprintf_s(dbg, "level=%d metric=%d sys=[%d,%d) cores=%zu l3=[%d,%d,%d]",
+              levelRow, metricRow, sysStart, sysEnd, coreUtilCol.size(), cL3M, cL3P, cL3L);
+    diag = dbg;
+
+    // uProf marks a metric with no data as "-". A trailing sample whose window
+    // was cut short reads as "-"/0 and must not be plotted, otherwise the curve
+    // drops to zero at the end of every round.
+    auto cellValid = [](const std::vector<std::string>& v, int idx) -> bool {
+        if (idx < 0 || idx >= (int)v.size()) return false;
+        if (v[idx].empty()) return false;
+        try {
+            volatile double parsed = std::stod(v[idx]);
+            (void)parsed;
+            return true;
+        } catch (...) { return false; }
+    };
+    auto num = [](const std::vector<std::string>& v, int idx) -> double {
+        if (idx < 0 || idx >= (int)v.size()) return 0.0;
+        try { return std::stod(v[idx]); } catch (...) { return 0.0; }
+    };
+
+    for (size_t i = metricRow + 1; i < lines.size(); ++i) {
+        if (lines[i].empty()) continue;
+        auto v = SplitCsv(lines[i]);
+        if (v.empty() || v[0].empty()) continue;
+        bool numeric = std::all_of(v[0].begin(), v[0].end(), [](char c) {
+            return isdigit((unsigned char)c) || c == '.' || c == '-';
+        });
+        if (!numeric) continue;
+
+        // Truncated rows (fewer fields than the header) carry no usable data.
+        if (v.size() < metric.size()) continue;
+        // A sample is only trustworthy when its key metrics are real numbers.
+        if (!cellValid(v, cL3M) || !cellValid(v, cL3P) || !cellValid(v, cL3L)) continue;
+        bool anyIpc = false;
+        for (auto& kv : coreIpcCol) if (cellValid(v, kv.second)) { anyIpc = true; break; }
+        if (!anyIpc) continue;
+
+        Sample s{};
+        s.l3Miss = num(v, cL3M);
+        s.l3MissPct = num(v, cL3P);
+        s.l3Latency = num(v, cL3L);
+        s.util.assign(cores, 0.0);
+
+        double ipcSum = 0.0;
+        int ipcCount = 0;
+        for (auto& kv : coreIpcCol) {
+            ipcSum += num(v, kv.second);
+            ++ipcCount;
+        }
+        for (auto& kv : coreUtilCol)
+            if (kv.first < (int)s.util.size()) s.util[kv.first] = num(v, kv.second);
+
+        s.ipc = ipcCount ? ipcSum / ipcCount : 0.0;
+
+        // Belt-and-braces: an all-zero row is a dropped sample, never real data.
+        bool allZero = (s.ipc == 0.0 && s.l3MissPct == 0.0 && s.l3Miss == 0.0);
+        for (double u : s.util) if (u != 0.0) { allZero = false; break; }
+        if (allZero) continue;
+
+        out.push_back(s);
+    }
+    return !out.empty();
+}
+
+bool UProfCollector::LaunchRound() {
+    pendingDir_.clear();
+
+    std::wstring conf;
+    if (!StageConfig(conf, error_)) return false;
+
+    wchar_t name[200];
+    swprintf_s(name, L"%s\\round_%u", outputDir_.c_str(), ++roundCounter_);
+    std::wstring dir = name;
+
+    // -A core yields the per-core blocks; -c must NOT be combined with -p
+    // (uProf rejects "--pid with -c"), and -A core alone already reports every
+    // core, so -c is omitted. -r reclaims PMCs held by a competing client.
+    // -p only ties the collection lifetime to that process; counts stay
+    // system-wide because the driver cannot attribute PMCs per process.
+    wchar_t cmd[1300];
+    if (targetPid_ > 0) {
+        swprintf_s(cmd,
+            L"\"%s\" -i \"%s\" -A core -d %d -I %d -r -p %d -O \"%s\"",
+            kUProfExe, conf.c_str(), roundSec_, intervalMs_, targetPid_, dir.c_str());
+    } else {
+        swprintf_s(cmd,
+            L"\"%s\" -i \"%s\" -A core -d %d -I %d -r -O \"%s\"",
+            kUProfExe, conf.c_str(), roundSec_, intervalMs_, dir.c_str());
+    }
+
+    // uProf explains failures only on stderr; keep it so the UI can report the
+    // real cause instead of a generic "no data". One file per round, because a
+    // shared file would be truncated by the next round before the failing
+    // round's message could be read.
+    wchar_t logName[220];
+    swprintf_s(logName, L"%s\\uprof_round_%u.log", WorkRoot().c_str(), roundCounter_);
+    std::wstring logPath = logName;
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+    HANDLE hLog = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                              &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hLog;
+    si.hStdError = hLog;
+    si.hStdInput = nullptr;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring mut(cmd);
+    BOOL ok = CreateProcessW(nullptr, mut.data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    if (hLog != INVALID_HANDLE_VALUE && hLog) CloseHandle(hLog);
+    if (!ok) {
+        error_ = L"Cannot launch AMDuProfPcm.exe (err " +
+                 std::to_wstring(GetLastError()) + L")";
+        LogLine("launch failed err=%lu", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    if (proc_) CloseHandle((HANDLE)proc_);
+    proc_ = pi.hProcess;
+    pendingDir_ = dir;
+    roundStartedTick_ = GetTickCount();
+    return true;
+}
+
+bool UProfCollector::Start(int intervalMs, int roundSec, int targetPid) {
+    error_.clear();
+    stopRequested_ = false;
+    targetExited_ = false;
+    targetPid_ = targetPid;
+    intervalMs_ = intervalMs;
+    roundSec_ = roundSec;
+    roundCounter_ = 0;
+    backoffUntilTick_ = 0;
+
+    WorkRoot();
+
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t name[200];
+    swprintf_s(name, L"%s\\session_%04d%02d%02d_%02d%02d%02d", WorkRoot().c_str(),
+               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    outputDir_ = name;
+    CreateDirectoryW(outputDir_.c_str(), nullptr);
+    LogLine("start interval=%d round=%d pid=%d dir=%ls", intervalMs, roundSec, targetPid, outputDir_.c_str());
+
+    return LaunchRound();
+}
+
+void UProfCollector::Stop() {
+    stopRequested_ = true;
+
+    // Let the running round finish on its own: uProf holds the PMU driver and
+    // releases it cleanly on exit. Terminating mid-round is what leaves the
+    // driver busy and makes the next run report "no report".
+    if (proc_) {
+        HANDLE hp = (HANDLE)proc_;
+        // Bounded so the UI cannot look hung; a round normally exits within
+        // its configured duration.
+        DWORD waitMs = 2000;
+        if (WaitForSingleObject(hp, waitMs) != WAIT_OBJECT_0) {
+            LogLine("stop: round did not finish in %lu ms, terminating", waitMs);
+            TerminateProcess(hp, 0);
+            WaitForSingleObject(hp, 3000);
+        }
+        CloseHandle(hp);
+        proc_ = nullptr;
+    }
+    pendingDir_.clear();
+}
+
+void UProfCollector::DrainFinishedRound(std::vector<Sample>& out) {
+    out.clear();
+    if (pendingDir_.empty()) return;
+
+    // FindFirstFileW only accepts wildcards in the final path component, so the
+    // timestamped subdirectory uProf creates is enumerated explicitly.
+    WIN32_FIND_DATAW fd;
+    std::wstring csvPath;
+    HANDLE h = FindFirstFileW((pendingDir_ + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            if (fd.cFileName[0] == L'.') continue;
+            std::wstring cand = pendingDir_ + L"\\" + fd.cFileName + L"\\report-timeseries.csv";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                csvPath = cand;
+                break;
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (csvPath.empty()) {
+        std::string why = ReadUProfError();
+        if (!why.empty()) {
+            std::wstring w(why.begin(), why.end());
+            error_ = w;
+        } else {
+            error_ = L"uProf produced no report (another collector may hold the PMU driver)";
+        }
+        LogLine("drain: no csv under %ls | %s", pendingDir_.c_str(), why.c_str());
+        return;
+    }
+
+    std::string diag;
+    if (!ParseTimeseriesCsv(csvPath, out, cores_, diag))
+        LogLine("drain: parse failed (%s)", diag.c_str());
+    else
+        LogLine("drain: %zu samples (%s)", out.size(), diag.c_str());
+}
+
+bool UProfCollector::Poll(std::vector<Sample>& out) {
+    out.clear();
+    if (stopRequested_) return false;
+
+    if (proc_) {
+        DWORD w = WaitForSingleObject((HANDLE)proc_, 0);
+        if (w != WAIT_OBJECT_0) return false;
+        CloseHandle((HANDLE)proc_);
+        proc_ = nullptr;
+    }
+
+    if (pendingDir_.empty()) return false;
+
+    DrainFinishedRound(out);
+    pendingDir_.clear();
+
+    // Stop chaining once the monitored process is gone; continuing would record
+    // data that has nothing to do with the game session.
+    if (targetPid_ > 0) {
+        HANDLE hp = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                FALSE, (DWORD)targetPid_);
+        if (!hp) {
+            targetExited_ = true;
+        } else {
+            if (WaitForSingleObject(hp, 0) == WAIT_OBJECT_0) targetExited_ = true;
+            CloseHandle(hp);
+        }
+        if (targetExited_) {
+            LogLine("poll: target pid %d exited, stopping", targetPid_);
+            stopRequested_ = true;
+            return !out.empty();
+        }
+    }
+
+    // A round that exits well before its configured duration means uProf could
+    // not acquire the PMU collector (typically another client holds it). Back
+    // off instead of respawning in a tight loop.
+    ULONGLONG elapsed = GetTickCount() - roundStartedTick_;
+    if (out.empty() && elapsed < (ULONGLONG)roundSec_ * 500) {
+        backoffUntilTick_ = GetTickCount() + 2000;
+        LogLine("poll: round ended early (%llu ms), backing off", elapsed);
+    }
+
+    if (GetTickCount() >= backoffUntilTick_) LaunchRound();
+    return !out.empty();
+}

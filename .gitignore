@@ -1,0 +1,14 @@
+# Build output
+build/
+*.obj
+*.pdb
+*.ilk
+*.exe
+
+# Release artifacts (belong in GitHub Releases, not the repo)
+package/
+dist/
+*.zip
+
+# Local logs / scratch
+*.log
