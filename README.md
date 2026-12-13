@@ -191,7 +191,40 @@ uProf 的 PMU 驱动同一时刻只允许一个采集客户端，第二个会让
 > 创建会失败，互斥检查会被静默跳过。
 
 界面显示 **NO DATA** 时会给出 uProf 的真实报错（程序把它的 stderr 收集到
-`%LOCALAPPDATA%\PerfMonitor\uprof_last.log` 并解析）。
+`%LOCALAPPDATA%\PerfMonitor\uprof_round_<N>.log` 并解析最新一份）。
+
+## 依赖
+
+### 运行时
+
+| 依赖 | 要求 |
+|---|---|
+| 操作系统 | Windows 10 / 11 x64 |
+| CPU | AMD Zen 架构（依赖 uProf 的 PMU 事件定义） |
+| AMD uProf | **必装**。提供 `AMDuProfPcm.exe` 与 PMU 内核驱动服务 `AMDProfilerLoadService`（随 uProf 安装，开机自启） |
+| VC++ 运行库 | **不需要**，exe 用 `/MT` 静态链接 CRT |
+| .NET / Python / Java | 不需要 |
+| OCAT / PresentMon | 不需要（帧时间走内置 DXGI ETW） |
+| 管理员权限 | 不需要，manifest 为 `asInvoker` |
+
+exe 实际依赖的系统 DLL（`dumpbin /dependents` 实测）：
+
+```
+USER32.dll  GDI32.dll  ole32.dll  SHLWAPI.dll
+COMCTL32.dll  ADVAPI32.dll  KERNEL32.dll
+```
+
+全部是 Windows 自带，无需任何可再发行组件。
+
+### 编译时
+
+| 依赖 | 要求 |
+|---|---|
+| Visual Studio | 含 MSVC x64 工具链（实测 VS 18 Insiders / MSVC 14.44、14.50） |
+| Windows SDK | 10.0.26100（提供 `evntrace.h` / `evntcons.h`） |
+| 链接库 | 全部系统库：`user32 gdi32 shell32 ole32 shlwapi comctl32 advapi32` |
+
+无第三方库、无包管理器依赖。
 
 ## 从源码构建
 
