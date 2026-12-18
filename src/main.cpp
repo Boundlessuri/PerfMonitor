@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <dwmapi.h>
 
 #undef min
 #undef max
@@ -1046,7 +1047,7 @@ void StopCollection() {
     KillTimer(g_hwnd, 1);
     g_st.running = false;
     if (g_st.status != L"NO DATA") g_st.status = L"Stopped";
-    if (g_st.status != L"NO DATA") g_st.statusDetail = L"已停止，报告已保存。";
+    if (g_st.status != L"NO DATA") g_st.statusDetail = (g_st.ipc.p.size() >= 2) ? L"已停止，报告已保存。" : L"已停止。";
     SetWindowTextW(g_btn, L"Start");
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
@@ -1204,7 +1205,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     wc.hInstance = hInst;
     wc.lpszClassName = L"PerfMonWnd";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = nullptr;
+    wc.hbrBackground = g_bgBrush;
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowW(L"PerfMonWnd", L"CPU Performance Monitor", WS_OVERLAPPEDWINDOW,
@@ -1216,6 +1217,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
         return 1;
     }
     ShowWindow(g_hwnd, SW_SHOW);
+
+    // Rounded window corners + dark title bar (Windows 11).
+    {
+        BOOL dark = TRUE;
+        DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
+        DWORD pref = 2;  // DWMWCP_ROUND
+        DwmSetWindowAttribute(g_hwnd, 33, &pref, sizeof(pref));
+    }
 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--autostart")) PostMessageW(g_hwnd, WM_COMMAND, 1001, 0);
 
