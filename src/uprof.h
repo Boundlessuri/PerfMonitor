@@ -8,6 +8,7 @@ struct Sample {
     double l3Miss;
     double l3MissPct;
     double l3Latency;
+    double effFreq = 0;        // mean of per-core "Eff Freq (MHz)"
     std::vector<double> util;  // per-core utilization, index = core id
 };
 

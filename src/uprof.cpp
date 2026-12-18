@@ -1,4 +1,4 @@
-﻿#include "uprof.h"
+#include "uprof.h"
 #include <windows.h>
 #undef min
 #undef max
@@ -213,12 +213,14 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
     int cL3P = findIn(sysStart, sysEnd, "L3 Miss %");
     int cL3L = findIn(sysStart, sysEnd, "Ave L3 Miss Latency");
 
-    std::map<int, int> coreUtilCol, coreIpcCol;
+    std::map<int, int> coreUtilCol, coreIpcCol, coreFreqCol;
     for (auto& kv : coreRanges) {
         int cu = findIn(kv.second.first, kv.second.second, "Utilization (%)");
         int ci = findIn(kv.second.first, kv.second.second, "IPC (Sys + User)");
+        int cf = findIn(kv.second.first, kv.second.second, "Eff Freq (MHz)");
         if (cu >= 0) coreUtilCol[kv.first] = cu;
         if (ci >= 0) coreIpcCol[kv.first] = ci;
+        if (cf >= 0) coreFreqCol[kv.first] = cf;
     }
     if (coreUtilCol.empty()) { diag = "no utilization columns"; return false; }
     if ((int)coreUtilCol.size() > cores) cores = (int)coreUtilCol.size();
@@ -278,6 +280,12 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
             if (kv.first < (int)s.util.size()) s.util[kv.first] = num(v, kv.second);
 
         s.ipc = ipcCount ? ipcSum / ipcCount : 0.0;
+
+        double freqSum = 0.0; int freqCount = 0;
+        for (auto& kv : coreFreqCol) {
+            if (cellValid(v, kv.second)) { freqSum += num(v, kv.second); ++freqCount; }
+        }
+        s.effFreq = freqCount ? freqSum / freqCount : 0.0;
 
         // Belt-and-braces: an all-zero row is a dropped sample, never real data.
         bool allZero = (s.ipc == 0.0 && s.l3MissPct == 0.0 && s.l3Miss == 0.0);
