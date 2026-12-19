@@ -779,6 +779,7 @@ static void DrawReportCores(HDC dc, RECT rp, double now) {
 
 static void DrawReportDetail(HDC dc, RECT rp, double now) {
     const ReportDetail& d = g_st.detail;
+    const ReportSummary& s = d.s;
     int idx = g_repDetail;
     static std::vector<float> s_coreAvg;
     const std::vector<float>* ser = nullptr;
@@ -827,10 +828,10 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     double avg = 0, p99 = 0, mx = 0; VecStats(*ser, avg, p99, mx);
     wchar_t sv[4][40]; const wchar_t* st[4];
     if (idx == 2) {
-        st[0] = L"平均帧时间"; swprintf_s(sv[0], L"%.2f ms · %.0f FPS", avg, avg > 0 ? 1000.0 / avg : 0.0);
-        st[1] = L"1% Low（p99）"; swprintf_s(sv[1], L"%.2f ms · %.0f FPS", p99, p99 > 0 ? 1000.0 / p99 : 0.0);
-        st[2] = L"最大帧时间"; swprintf_s(sv[2], L"%.2f ms · %.0f FPS", mx, mx > 0 ? 1000.0 / mx : 0.0);
-        st[3] = L"样本数"; swprintf_s(sv[3], L"%d", (int)ser->size());
+        st[0] = L"平均帧时间 / 平均 FPS"; swprintf_s(sv[0], L"%.2f ms · %.0f FPS", avg, s.fpsAvg > 0 ? s.fpsAvg : (avg > 0 ? 1000.0 / avg : 0.0));
+        st[1] = L"1% Low FPS"; swprintf_s(sv[1], L"%.0f FPS", s.fps1Low);
+        st[2] = L"0.1% Low FPS"; swprintf_s(sv[2], L"%.0f FPS", s.fps01Low);
+        st[3] = L"卡顿点 / 阈值"; swprintf_s(sv[3], L"%d · ≥%.1f ms", s.stutterN, s.stutterThr);
     } else {
         st[0] = L"平均值"; swprintf_s(sv[0], L"%.*f%s", dec, avg, unit);
         st[1] = L"P99"; swprintf_s(sv[1], L"%.*f%s", dec, p99, unit);
@@ -882,7 +883,7 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     RestoreDC(dc, sd); DeleteObject(clip);
 
     if (idx == 2) {
-        double thr = avg * 1.35; if (thr < 12.0) thr = 12.0;
+        double thr = s.stutterThr > 0 ? s.stutterThr : (avg * 1.5 > 12.0 ? avg * 1.5 : 12.0);
         int stalls = 0;
         HBRUSH rb = CreateSolidBrush(RGB(244, 143, 177));
         HGDIOBJ ob3 = SelectObject(dc, rb); HGDIOBJ op3 = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -895,7 +896,9 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
             Ellipse(dc, x - 4, y - 4, x + 4, y + 4);
         }
         SelectObject(dc, op3); SelectObject(dc, ob3); DeleteObject(rb);
-        wchar_t lg[140]; swprintf_s(lg, L"● 卡顿点 %d 个（阈值 %.1f ms = max(1.35×平均, 12)）", stalls, thr);
+        if (s.stutterN > 0) stalls = s.stutterN;
+        { int ty = plot.bottom - (int)(thr / ymax * (plot.bottom - plot.top)); if (ty > plot.top + 2 && ty < plot.bottom) { HPEN tp2 = CreatePen(PS_DOT, 1, C_RED); HGDIOBJ top2 = SelectObject(dc, tp2); MoveToEx(dc, plot.left, ty, nullptr); LineTo(dc, plot.right, ty); SelectObject(dc, top2); DeleteObject(tp2); wchar_t tl2[64]; swprintf_s(tl2, L"阈值 ≥ %.1f ms", thr); TextAt(dc, plot.right - 110, ty + 2, tl2, C_RED, g_fTiny); } }
+        wchar_t lg[140]; swprintf_s(lg, L"卡顿点 %d 个 · 阈值 ≥ %.1f ms", stalls, thr);
         TextAt(dc, plot.left + 8, plot.top + 2, lg, C_RED, g_fTiny);
     }
     if (reveal >= 1.0) {
@@ -921,7 +924,9 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
         Ellipse(dc, hx - 5, hy - 5, hx + 5, hy + 5);
         SelectObject(dc, hop); SelectObject(dc, hob); DeleteObject(hb);
         double tt = -(double)(n - 1 - hi) * (d.s.duration / (n - 1));
-        wchar_t rd[96]; swprintf_s(rd, L"%.1fs   %.*f%s", tt, dec, (double)(*ser)[hi], unit);
+        wchar_t rd[128];
+        if (idx == 2 && s.stutterThr > 0 && (*ser)[hi] > s.stutterThr) swprintf_s(rd, L"%.1fs   %.*f%s   卡顿点", tt, dec, (double)(*ser)[hi], unit);
+        else swprintf_s(rd, L"%.1fs   %.*f%s", tt, dec, (double)(*ser)[hi], unit);
         int bw2 = 150; int bx = hx + 12; if (bx + bw2 > ch.right - 8) bx = hx - 12 - bw2; int byy = ch.top + 8;
         RECT rb{ bx, byy, bx + bw2, byy + 26 };
         FillRound(dc, rb, RGB(255,255,255), C_BORDER, 8);
