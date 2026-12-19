@@ -343,7 +343,7 @@ static void DrawMonitor(HDC dc, RECT body, double now) {
     {
         Stats s = CalcStats(g_st.effFreq, now, kWin);
         swprintf_s(val, L"%.0f MHz", g_st.effFreq.Last());
-        swprintf_s(sub, L"avg %.0f  p99 %.0f  max %.0f  主频 %.0f", s.avg, s.p99, s.mx, g_st.sys.BaseMHz());
+        swprintf_s(sub, L"avg %.0f  p99 %.0f  max %.0f  基准 %.0f", s.avg, s.p99, s.mx, g_st.sys.BaseMHz());
         DrawChartCard(dc, cell(0, 2), L"CPU 有效频率 (MHz)", val, sub, g_st.effFreq, now, C_CYAN, 0, true, 0, L"");
     }
     {
@@ -432,6 +432,8 @@ static void SaveReport(double fromT) {
     dump(L"series_l3", g_st.l3Pct);
     dump(L"series_eff", g_st.effFreq);
     dump(L"series_power", g_st.power);
+    dump(L"series_temp", g_st.temp);
+    dump(L"series_vid", g_st.vid);
 
     fclose(f);
 }
@@ -509,6 +511,8 @@ static void LoadReportDetail(int idx) {
         else if (k == L"series_l3") parseSeries(g_st.detail.l3Series);
         else if (k == L"series_eff") parseSeries(g_st.detail.effSeries);
         else if (k == L"series_power") parseSeries(g_st.detail.powerSeries);
+        else if (k == L"series_temp") parseSeries(g_st.detail.tempSeries);
+        else if (k == L"series_vid") parseSeries(g_st.detail.vidSeries);
     }
     fclose(f);
     g_st.detail.loaded = true;
@@ -568,94 +572,121 @@ static void VecStats(const std::vector<float>& v, double& avg, double& p99, doub
 }
 
 static void DrawReports(HDC dc, RECT body, double now) {
-    RECT lp{ body.left, body.top, body.left + 330, body.bottom };
-    FillRound(dc, lp, C_CARD, C_BORDER, 10);
-    TextAt(dc, lp.left + 16, lp.top + 12, L"历史报告", C_TEXT, g_fBody);
-
+    RECT lp{ body.left, body.top, body.left + 272, body.bottom };
+    FillRound(dc, lp, C_CARD, C_BORDER, 12);
+    TextAt(dc, lp.left + 16, lp.top + 14, L"历史报告", C_TEXT, g_fH1);
+    wchar_t cnt[64]; swprintf_s(cnt, L"%d 份", (int)g_st.reports.size());
+    TextAt(dc, lp.left + 16, lp.top + 42, cnt, C_MUTED, g_fTiny);
     g_repRects.clear();
-    int y = lp.top + 44;
+    int y = lp.top + 68;
+    std::wstring lastGroup;
     if (g_st.reports.empty()) {
-        RECT tr{ lp.left + 16, lp.top + 90, lp.right - 16, lp.top + 160 };
-        TextBox(dc, tr, L"还没有报告。\n完成一次采集并点 Stop 后会自动保存到这里。", C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
+        RECT tr{ lp.left + 16, lp.top + 90, lp.right - 16, lp.top + 150 };
+        TextBox(dc, tr, L"还没有报告。\n点 Start 记录，Stop 结束并保存到这里。", C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
     }
     for (size_t i = 0; i < g_st.reports.size(); ++i) {
+        std::wstring grp = g_st.reports[i].name.substr(0, 10);
+        if (grp != lastGroup) {
+            if (y + 24 > lp.bottom - 8) break;
+            TextAt(dc, lp.left + 16, y, grp.c_str(), C_MUTED, g_fTiny);
+            y += 20; lastGroup = grp;
+        }
         RECT rr{ lp.left + 8, y, lp.right - 8, y + 50 };
         if (rr.bottom > lp.bottom - 8) break;
         g_repRects.push_back(rr);
         bool sel = ((int)i == g_st.selReport);
-        if (sel) FillRound(dc, rr, C_SELBG, C_SELBG, 8);
-        TextAt(dc, rr.left + 12, rr.top + 6, g_st.reports[i].name.c_str(), C_TEXT, g_fSmall);
-        wchar_t sub[96];
-        swprintf_s(sub, L"%d 样本 · %.1fs", g_st.reports[i].samples, g_st.reports[i].duration);
-        TextAt(dc, rr.left + 12, rr.top + 26, sub, C_MUTED, g_fTiny);
+        FillRound(dc, rr, sel ? C_SELBG : C_CARD, sel ? C_ACCENT : C_CARD, 8);
+        std::wstring tm = g_st.reports[i].name.size() > 11 ? g_st.reports[i].name.substr(11) : g_st.reports[i].name;
+        TextAt(dc, rr.left + 12, rr.top + 6, tm.c_str(), C_TEXT, g_fBody);
+        wchar_t sub2[96]; swprintf_s(sub2, L"%d 样本 · %.1f s", g_st.reports[i].samples, g_st.reports[i].duration);
+        TextAt(dc, rr.left + 12, rr.top + 28, sub2, C_MUTED, g_fTiny);
+        if (sel) { RECT tg{ rr.right - 56, rr.top + 8, rr.right - 8, rr.top + 26 }; FillRound(dc, tg, C_ACCENT, C_ACCENT, 6); TextBox(dc, tg, L"查看中", RGB(255,255,255), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
         y += 54;
     }
 
     RECT rp{ lp.right + 12, body.top, body.right, body.bottom };
-    FillRound(dc, rp, C_CARD, C_BORDER, 10);
+    FillRound(dc, rp, C_CARD, C_BORDER, 12);
     if (g_st.selReport < 0 || !g_st.detail.loaded) {
-        RECT tr{ rp.left + 20, rp.top + 20, rp.right - 20, rp.top + 80 };
+        RECT tr{ rp.left + 20, rp.top + 20, rp.right - 20, rp.top + 70 };
         TextBox(dc, tr, L"在左侧选择一份报告查看结果。", C_MUTED, g_fBody, DT_LEFT | DT_WORDBREAK);
         return;
     }
     const ReportDetail& d = g_st.detail;
     const ReportSummary& s = d.s;
-    TextAt(dc, rp.left + 20, rp.top + 12, s.name.c_str(), C_TEXT, g_fH1);
-    wchar_t line[200];
-    swprintf_s(line, L"样本 %d · 时长 %.1f s", s.samples, s.duration);
-    TextAt(dc, rp.left + 20, rp.top + 40, line, C_MUTED, g_fSmall);
+    TextAt(dc, rp.left + 18, rp.top + 12, s.name.c_str(), C_TEXT, g_fH1);
+    wchar_t meta[200]; swprintf_s(meta, L"样本 %d · 时长 %.1f s", s.samples, s.duration);
+    TextAt(dc, rp.left + 18, rp.top + 40, meta, C_MUTED, g_fSmall);
+    RECT tag{ rp.right - 76, rp.top + 14, rp.right - 16, rp.top + 36 };
+    FillRound(dc, tag, RGB(232, 245, 233), RGB(200, 230, 201), 8);
+    TextBox(dc, tag, L"已完成", RGB(46, 125, 50), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    struct RowDef { const wchar_t* name; const std::vector<float>* ser; int dec; COLORREF col; };
-    RowDef rows[] = {
-        { L"IPC", &d.ipcSeries, 3, C_ACCENT },
-        { L"L3 缺失率", &d.l3Series, 2, C_ORANGE },
-        { L"有效频率", &d.effSeries, 0, C_CYAN },
-        { L"功耗", &d.powerSeries, 1, C_PURPLE },
-        { L"帧时间", &d.frameSeries, 2, C_GREEN },
-    };
-    const int n = 5;
-    int top = rp.top + 68;
-    int rowH = 46, gap = 6;
-    for (int i = 0; i < n; ++i) {
-        double t = now - g_resT0 - 0.12 - i * 0.045;
-        double p = t <= 0 ? 0.0 : (t >= 0.42 ? 1.0 : t / 0.42);
-        if (p <= 0) continue;
-        double ease = 1.0 - pow(1.0 - p, 5);
-        int dy = (int)((1.0 - ease) * 8);
-        RECT r{ rp.left + 12, top + i * (rowH + gap) + dy, rp.right - 12, top + i * (rowH + gap) + dy + rowH };
-        FillRound(dc, r, C_BG, C_BORDER, 10);
-        RowDef& rd = rows[i];
-        const std::vector<float>& v = *rd.ser;
-        double avg = 0, p99 = 0, mx = 0;
-        VecStats(v, avg, p99, mx);
-        HBRUSH b = CreateSolidBrush(rd.col);
-        RECT dot{ r.left + 14, r.top + 18, r.left + 24, r.top + 28 };
-        HGDIOBJ ob = SelectObject(dc, b); HGDIOBJ onp = SelectObject(dc, GetStockObject(NULL_PEN));
-        Ellipse(dc, dot.left, dot.top, dot.right, dot.bottom);
-        SelectObject(dc, onp); SelectObject(dc, ob); DeleteObject(b);
-        TextAt(dc, r.left + 34, r.top + 14, rd.name, C_TEXT, g_fBody);
-        wchar_t vbuf[64], sub[128];
-        if (!v.empty()) swprintf_s(vbuf, L"%.*f", rd.dec, (double)v.back()); else wcscpy_s(vbuf, L"—");
-        TextAt(dc, r.left + 150, r.top + 11, vbuf, C_TEXT, g_fH1);
-        if (!v.empty()) swprintf_s(sub, L"avg %.*f   p99 %.*f   max %.*f", rd.dec, avg, rd.dec, p99, rd.dec, mx);
-        else wcscpy_s(sub, L"无数据");
-        TextAt(dc, r.left + 270, r.top + 16, sub, C_MUTED, g_fSmall);
-        RECT sp{ r.right - 340, r.top + 6, r.right - 14, r.bottom - 6 };
-        double sp0 = now - g_resT0 - 0.12 - i * 0.070;
-        double spP = sp0 <= 0 ? 0.0 : (sp0 >= 0.86 ? 1.0 : sp0 / 0.86);
-        double se = spP <= 0 ? 0.0 : (spP >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * spP));
-        DrawRepSpark(dc, sp, v, rd.col, se);
+    double tAvg = 0, tP99 = 0, tMx = 0;
+    VecStats(d.tempSeries, tAvg, tP99, tMx);
+    wchar_t kv[4][40];
+    if (!d.ipcSeries.empty()) swprintf_s(kv[0], L"%.3f", s.ipcAvg); else wcscpy_s(kv[0], L"—");
+    if (s.hasFrame) swprintf_s(kv[1], L"%.2f ms", s.frameP99); else wcscpy_s(kv[1], L"—");
+    if (!d.effSeries.empty()) swprintf_s(kv[2], L"%.0f MHz", s.effAvg); else wcscpy_s(kv[2], L"—");
+    if (!d.tempSeries.empty()) swprintf_s(kv[3], L"%.1f °C", tMx); else wcscpy_s(kv[3], L"—");
+    const wchar_t* kt[4] = { L"平均 IPC", L"帧时间 p99", L"平均有效频率", L"最高温度" };
+    int kw = (rp.right - rp.left - 36 - 3 * 8) / 4;
+    for (int i = 0; i < 4; ++i) {
+        RECT k{ rp.left + 18 + i * (kw + 8), rp.top + 66, rp.left + 18 + i * (kw + 8) + kw, rp.top + 128 };
+        FillRound(dc, k, C_BG, C_BORDER, 10);
+        TextAt(dc, k.left + 12, k.top + 8, kt[i], C_MUTED, g_fTiny);
+        TextAt(dc, k.left + 12, k.top + 26, kv[i], C_TEXT, g_fH1);
     }
 
-    int ay = top + n * (rowH + gap) + 8;
-    RECT bot{ rp.left + 12, ay, rp.right - 12, rp.bottom - 12 };
+    struct MC { const wchar_t* name; const std::vector<float>* ser; int dec; COLORREF col; const wchar_t* unit; };
+    MC mc[9] = {
+        { L"IPC", &d.ipcSeries, 3, C_ACCENT, L"" },
+        { L"L3 缺失率", &d.l3Series, 2, C_ORANGE, L" %" },
+        { L"帧时间", &d.frameSeries, 2, C_GREEN, L" ms" },
+        { L"CPU 有效频率", &d.effSeries, 0, C_CYAN, L" MHz" },
+        { L"功耗", &d.powerSeries, 1, C_PURPLE, L" W" },
+        { L"温度", &d.tempSeries, 1, C_RED, L" °C" },
+        { L"VID 电压", &d.vidSeries, 3, C_YELLOW, L" V" },
+        { L"分核占用", nullptr, 1, C_CYAN, L" %" },
+        { L"内存占用", nullptr, 1, C_MUTED, L" %" },
+    };
+    int mw = (rp.right - rp.left - 36 - 20) / 3;
+    int mh = 108, gx = 10, gy = 10;
+    int mtop = rp.top + 140;
+    int mleft = rp.left + 18;
+    for (int i = 0; i < 9; ++i) {
+        int cx = i % 3, cy = i / 3;
+        RECT r{ mleft + cx * (mw + gx), mtop + cy * (mh + gy), mleft + cx * (mw + gx) + mw, mtop + cy * (mh + gy) + mh };
+        if (r.bottom > rp.bottom - 12) break;
+        FillRound(dc, r, C_BG, C_BORDER, 10);
+        TextAt(dc, r.left + 12, r.top + 8, mc[i].name, C_MUTED, g_fTiny);
+        const std::vector<float>* ser = mc[i].ser;
+        double avg = 0, p99 = 0, mx = 0;
+        if (ser && !ser->empty()) VecStats(*ser, avg, p99, mx);
+        wchar_t vb[48], sb[128];
+        if (ser && !ser->empty()) swprintf_s(vb, L"%.*f%s", mc[i].dec, (double)ser->back(), mc[i].unit);
+        else wcscpy_s(vb, L"—");
+        TextAt(dc, r.left + 12, r.top + 26, vb, C_TEXT, g_fH1);
+        if (ser && !ser->empty()) swprintf_s(sb, L"avg %.*f   p99 %.*f   max %.*f", mc[i].dec, avg, mc[i].dec, p99, mc[i].dec, mx);
+        else wcscpy_s(sb, L"无数据");
+        TextAt(dc, r.left + 12, r.top + 56, sb, C_MUTED, g_fTiny);
+        RECT sp{ r.left + 12, r.top + 74, r.right - 12, r.bottom - 8 };
+        if (ser && ser->size() >= 2) {
+            double sp0 = now - g_resT0 - 0.12 - (i % 3) * 0.07;
+            double spP = sp0 <= 0 ? 0.0 : (sp0 >= 0.86 ? 1.0 : sp0 / 0.86);
+            double se = spP <= 0 ? 0.0 : (spP >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * spP));
+            DrawRepSpark(dc, sp, *ser, mc[i].col, se);
+        }
+    }
+
+    int ay = mtop + 3 * mh + 2 * gy + 10;
+    RECT bot{ rp.left + 18, ay, rp.right - 18, rp.bottom - 12 };
     if (bot.bottom > bot.top + 30) {
         FillRound(dc, bot, C_BG, C_BORDER, 12);
         TextAt(dc, bot.left + 16, bot.top + 10, L"结论与建议", C_TEXT, g_fBody);
         std::vector<std::wstring> adv;
         if (s.l3Avg >= 25.0) { wchar_t b2[240]; swprintf_s(b2, L"• 超内存：L3 缺失率平均 %.1f%% 偏高，提升内存频率/收紧时序可减少缺失。", s.l3Avg); adv.push_back(b2); }
         if (s.effAvg > 0) { wchar_t b2[200]; swprintf_s(b2, L"• 平均有效频率 %.0f MHz。", s.effAvg); adv.push_back(b2); }
-        if (s.powerAvg > 0) { wchar_t b2[200]; swprintf_s(b2, L"• 平均功耗 %.1f W。", s.powerAvg); adv.push_back(b2); }
+        if (s.hasTemp) { wchar_t b2[200]; swprintf_s(b2, L"• 平均温度 %.1f °C。", s.tempAvg); adv.push_back(b2); }
+        if (s.hasVid) { wchar_t b2[200]; swprintf_s(b2, L"• 平均 VID 电压 %.3f V。", s.vidAvg); adv.push_back(b2); }
         if (s.hasFrame) { wchar_t b2[220]; swprintf_s(b2, L"• 帧时间 平均 %.2f ms / p99 %.2f / 最大 %.2f ms。", s.frameAvg, s.frameP99, s.frameMax); adv.push_back(b2); }
         if (adv.empty()) adv.push_back(L"• 这份报告没有足够数据给出建议。");
         int sy = bot.top + 40;
@@ -667,7 +698,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         }
     }
 }
-// ---------------- analysis ----------------
+
 static void BuildSuggestions(std::vector<std::wstring>& out) {
     double now = NowSec();
     if (g_st.ipc.p.size() < 2) { out.push_back(L"开始采集后，这里会根据统计数据给出建议。"); return; }

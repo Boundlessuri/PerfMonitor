@@ -45,7 +45,7 @@ struct ReportSummary {
 
 struct ReportDetail {
     ReportSummary s;
-    std::vector<float> ipcSeries, frameSeries, l3Series, effSeries, powerSeries;
+    std::vector<float> ipcSeries, frameSeries, l3Series, effSeries, powerSeries, tempSeries, vidSeries;
     bool loaded = false;
 };
 
