@@ -257,12 +257,35 @@ static bool ReadConfRange(const std::wstring& path, int& fam, int& lo, int& hi) 
 // Pick the uProf config whose family/model range contains this CPU. If no range
 // matches, widen the nearest same-family range below the model. Never apply a
 // different family's config.
+int EnumUProfConfigs(std::vector<std::wstring>& out) {
+    out.clear();
+    std::wstring cfgDir = L"C:\\Program Files\\AMD\\AMDuProf\\bin\\Data\\Config";
+    {
+        std::wstring exe = GetUProfExePath();
+        size_t sl = exe.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) {
+            std::wstring cand = exe.substr(0, sl) + L"\\Data\\Config";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) cfgDir = cand;
+            else { std::wstring up = exe.substr(0, sl); size_t s2 = up.find_last_of(L"\\/"); if (s2 != std::wstring::npos) { cand = up.substr(0, s2) + L"\\Data\\Config"; if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) cfgDir = cand; } }
+        }
+    }
+    int fam = 0, model = 0; CpuFamilyModel(fam, model);
+    wchar_t pat[400]; swprintf_s(pat, L"%s\\0x%x_0x*.conf", cfgDir.c_str(), fam);
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) out.push_back(cfgDir + L"\\" + fd.cFileName); } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    return (int)out.size();
+}
+
 static bool StageConfig(std::wstring& outConf, std::wstring& err) {
     int fam = 0, model = 0;
     CpuFamilyModel(fam, model);
     wchar_t name[64];
     swprintf_s(name, L"uprof_auto_%x_%x.conf", fam, model);
     std::wstring dst = WorkFile(name);
+    { wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH); FILE* of = nullptr; if (_wfopen_s(&of, (std::wstring(ad) + L"\\PerfMonitor\\uprof_conf.txt").c_str(), L"r, ccs=UTF-8") == 0 && of) { wchar_t line[512] = { 0 }; fgetws(line, 512, of); fclose(of); std::wstring op = line; while (!op.empty() && (op.back() == L'\n' || op.back() == L'\r')) op.pop_back(); if (!op.empty() && GetFileAttributesW(op.c_str()) != INVALID_FILE_ATTRIBUTES) { if (CopyFileW(op.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; } } } }
     static int cFam = -1, cModel = -1; static std::wstring cOut;
     if (fam == cFam && model == cModel && !cOut.empty() && GetFileAttributesW(cOut.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = cOut; return true; }
 

@@ -47,6 +47,8 @@ static RECT g_repBackRect{};
 static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
 static RECT g_repReplay{};
+static std::vector<RECT> g_confRects;
+static std::vector<std::wstring> g_confPaths;
 static bool g_cardOn[10] = { true, true, true, false, false, false, true, false, true, true };
 static bool g_cardPanel = false;
 static RECT g_cardBtn{}, g_cardRows[10]{};
@@ -1566,6 +1568,9 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
     std::wstring pathLine = GetUProfExePath();
     RECT pr{ rc2.left + 20, ny + 28, rc2.right - 20, ny + 48 };
     TextBox(dc, pr, pathLine.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    { static std::vector<std::wstring> cfgs; static unsigned long long lastScan = 0; unsigned long long nowMs = GetTickCount64(); if (nowMs - lastScan > 3000) { cfgs.clear(); EnumUProfConfigs(cfgs); lastScan = nowMs; }
+      if (!cfgs.empty()) { TextAt(dc, rc2.left + 20, ny + 56, L"uProf 配置（当前 CPU 家族，点选覆盖自动选择）", C_MUTED, g_fSmall); int cy = ny + 82; int shown = 0;
+        for (size_t i = 0; i < cfgs.size() && shown < 6; ++i) { size_t sl = cfgs[i].find_last_of(L"\\/"); std::wstring nm = sl == std::wstring::npos ? cfgs[i] : cfgs[i].substr(sl + 1); RECT r{ rc2.left + 20, cy, rc2.left + 300, cy + 28 }; if (r.bottom > rc2.bottom - 70) break; g_confRects.push_back(r); g_confPaths.push_back(cfgs[i]); FillRound(dc, r, C_BG, C_BORDER, 8); TextBox(dc, r, nm.c_str(), C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE); cy += 34; ++shown; } } }
     g_uprofBtn = RECT{ rc2.left + 20, rc2.bottom - 62, rc2.left + 220, rc2.bottom - 20 };
     FillRound(dc, g_uprofBtn, RGB(238, 240, 251), C_ACCENT, 12);
     TextBox(dc, g_uprofBtn, L"选择 AMDuProfPcm.exe…", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1679,6 +1684,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             if (PtInRect(&g_repCardRects[i], pt)) { g_repDetail = i; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
     } else if (g_st.page == 1) {
+        for (size_t i = 0; i < g_confRects.size(); ++i) { if (PtInRect(&g_confRects[i], pt)) { wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH); std::wstring cd = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(cd.c_str(), nullptr); FILE* cf = nullptr; if (_wfopen_s(&cf, (cd + L"\\uprof_conf.txt").c_str(), L"w, ccs=UTF-8") == 0 && cf) { fwprintf(cf, L"%s", g_confPaths[i].c_str()); fclose(cf); } g_st.statusDetail = L"已切换 uProf 配置，将在下一轮采集生效。"; InvalidateRect(hwnd, nullptr, FALSE); return; } }
         if (PtInRect(&g_uprofBtn, pt)) {
             wchar_t file[MAX_PATH] = { 0 };
             OPENFILENAMEW ofn{};

@@ -26,6 +26,7 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
 // Overrides the AMDuProfPcm.exe path used for collection.
 void SetUProfExePath(const std::wstring& path);
 const std::wstring& GetUProfExePath();
+int EnumUProfConfigs(std::vector<std::wstring>& out);
 
 class UProfCollector {
 public:
