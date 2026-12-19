@@ -66,7 +66,7 @@ static std::vector<std::wstring> g_confPaths;
 static bool g_cardOn[10] = { true, true, true, false, false, false, true, false, true, true };
 static bool g_cardPanel = false;
 static RECT g_cardBtn{}, g_cardRows[10]{};
-static const wchar_t* kCardNames[10] = { L"IPC", L"L3 缺失率", L"分核心占用", L"帧时间", L"CPU 有效频率", L"功耗", L"温度", L"VID 电压", L"内存带宽", L"分支预测失误" };
+static const wchar_t* kCardNames[10] = { L"IPC", L"L3 缺失率", L"分核心占用", L"帧时间 · 1% Low · 卡顿点", L"CPU 有效频率", L"功耗", L"温度", L"VID 电压", L"内存带宽", L"分支预测失误" };
 static POINT g_mousePos{};
 static RECT g_detPlot{};
 static const std::vector<float>* g_detSer = nullptr;
@@ -982,7 +982,7 @@ static void DrawCompare(HDC dc, RECT rp, double now) {
     bool hasB = (g_repCmpB >= 0 && g_repCmpB < (int)g_st.reports.size() && g_st.detail.loaded && g_repCmpB != g_st.selReport);
     int innerL = rp.left + 14, innerR = rp.right - 14, innerT = rp.top + 46, innerB = rp.bottom - 12;
     int innerW = innerR - innerL, innerH = innerB - innerT;
-    int rightW = innerW * 34 / 100; if (rightW < 250) rightW = 250;
+    int rightW = 320; if (rightW > innerW * 42 / 100) rightW = innerW * 42 / 100;
     int leftW = innerW - rightW - 12;
     RECT L{ innerL, innerT, innerL + leftW, innerB };
     FillRound(dc, L, C_CARD, C_BORDER, 12);
@@ -1059,22 +1059,22 @@ static void DrawCompare(HDC dc, RECT rp, double now) {
         for (int k = 0; k < 5; ++k) { int yy = sheet.top + 30 + k * 11; if (yy + 4 > sheet.bottom) break; int lw = (sheet.right - sheet.left - 24) * (k == 0 ? 42 : (k == 1 ? 88 : (k == 2 ? 70 : (k == 3 ? 80 : 50)))) / 100; COLORREF lc = k == 0 ? C_ACCENT : RGB(210, 214, 224); FillRound(dc, RECT{ sheet.left + 12, yy, sheet.left + 12 + lw, yy + 3 }, lc, lc, 1); }
     }
     int exL = sheet.right + 10, exR = R1.right - 12, ey = R1.top + 50;
-    g_repMdBtn = RECT{ exL, ey, exR, ey + 42 };
+    g_repMdBtn = RECT{ exL, ey, exR, ey + 34 };
     if (g_repMdBtn.bottom < R1.bottom - 6) {
         FillRound(dc, g_repMdBtn, C_BG, C_BORDER, 10);
         FillRound(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, RGB(236, 238, 252), RGB(236, 238, 252), 6);
         TextBox(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, L"MD", RGB(94, 106, 210), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         TextAt(dc, exL + 46, ey + 5, L"Markdown 导出", C_TEXT, g_fSmall);
-        TextAt(dc, exL + 46, ey + 23, L"写入 reports\\export_*.md", C_MUTED, g_fTiny);
+        TextAt(dc, exL + 46, ey + 23, L"导出 .md 文件", C_MUTED, g_fTiny);
     } else g_repMdBtn = RECT{ 0, 0, 0, 0 };
-    ey += 48;
-    g_repPdfBtn = RECT{ exL, ey, exR, ey + 42 };
+    ey += 40;
+    g_repPdfBtn = RECT{ exL, ey, exR, ey + 34 };
     if (g_repPdfBtn.bottom < R1.bottom - 6) {
         FillRound(dc, g_repPdfBtn, C_BG, C_BORDER, 10);
         FillRound(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, RGB(253, 238, 239), RGB(253, 238, 239), 6);
         TextBox(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, L"PDF", RGB(185, 83, 93), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         TextAt(dc, exL + 46, ey + 5, L"打印为 PDF", C_TEXT, g_fSmall);
-        TextAt(dc, exL + 46, ey + 23, L"未实现（仅 Markdown / CSV）", C_MUTED, g_fTiny);
+        TextAt(dc, exL + 46, ey + 23, L"未实现（仅 MD / CSV）", C_MUTED, g_fTiny);
     } else g_repPdfBtn = RECT{ 0, 0, 0, 0 };
     RECT R2{ rx, R1.bottom + 10, innerR, innerB };
     if (R2.bottom > R2.top + 60) {
@@ -1085,23 +1085,24 @@ static void DrawCompare(HDC dc, RECT rp, double now) {
         bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
         COLORREF weak = RGB(150, 155, 165);
         SR srs[6] = {
-            { L"AMD uProf PMU", L"PMU 指标", upOk ? L"已接入" : L"未找到", upOk ? C_GREEN : C_RED },
-            { L"PDH（Windows）", L"频率 · 功耗", L"已接入", C_GREEN },
-            { L"SMN + inpoutx64", L"温度 · VID", L"已接入", C_GREEN },
+            { L"AMD uProf PMU", L"PMU 指标 · IPC · L3 · 频率 · 带宽", upOk ? L"已接入" : L"未找到", upOk ? C_GREEN : C_RED },
+            { L"PDH（Windows）", L"频率 · 功耗 RAPL", L"已接入", C_GREEN },
+            { L"SMN + inpoutx64", L"温度 · 每 CCD · VID（SVI2）", L"已接入", C_GREEN },
             { L"DXGI ETW", L"帧时间", L"已接入", C_GREEN },
-            { L"LibreHardwareMonitor", L"JSON 快照", L"未接入", weak },
-            { L"PresentMon", L"CSV 导入", L"未接入", weak },
+            { L"LibreHardwareMonitor", L"温度 · 每 CCD · VID · JSON", L"未接入", weak },
+            { L"PresentMon", L"帧时间 · CSV 导入", L"未接入", weak },
         };
         int sy = R2.top + 50;
         for (int i = 0; i < 6; ++i) {
-            if (sy + 24 > R2.bottom - 22) break;
-            RECT sr{ R2.left + 10, sy, R2.right - 10, sy + 24 };
+            if (sy + 30 > R2.bottom - 8) break;
+            RECT sr{ R2.left + 10, sy, R2.right - 10, sy + 30 };
             FillRound(dc, sr, C_BG, C_BORDER, 8);
             FillRound(dc, RECT{ sr.left + 8, sy + 10, sr.left + 16, sy + 17 }, srs[i].sc, srs[i].sc, 4);
-            TextBox(dc, RECT{ sr.left + 24, sy + 4, sr.left + 148, sy + 22 }, srs[i].name, C_TEXT, g_fSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            TextBox(dc, RECT{ sr.left + 150, sy + 5, sr.right - 46, sy + 21 }, srs[i].desc, C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            TextBox(dc, RECT{ sr.right - 46, sy + 5, sr.right - 4, sy + 21 }, srs[i].st, srs[i].sc, g_fTiny, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            sy += 27;
+            TextAt(dc, sr.left + 24, sy + 2, srs[i].name, C_TEXT, g_fSmall);
+            TextAt(dc, sr.left + 24, sy + 15, srs[i].desc, C_MUTED, g_fTiny);
+
+            { RECT pill{ sr.right - 48, sy + 5, sr.right - 6, sy + 21 }; FillRound(dc, pill, srs[i].sc == C_GREEN ? RGB(232, 245, 233) : RGB(238, 240, 244), srs[i].sc == C_GREEN ? RGB(200, 230, 201) : RGB(226, 229, 236), 8); TextBox(dc, pill, srs[i].st, srs[i].sc, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+            sy += 34;
         }
 
     }
@@ -1318,25 +1319,10 @@ static void DrawReports(HDC dc, RECT body, double now) {
         if (cards.size() > 4) cards.resize(4);
         int nCard = (int)cards.size();
         int lx = bot.left + 18;
-        TextAt(dc, lx, bot.top + 12, L"规则先行", C_TEXT, g_fH1);
-        TextAt(dc, lx, bot.top + 36, L"建议随后", C_TEXT, g_fH1);
-        RECT st1{ lx, bot.top + 64, lx + 252, bot.top + 102 };
-        TextBox(dc, st1, L"报告根据当前采集的统计值计算结论，按影响程度分为警告、注意与建议三级。", C_MUTED, g_fTiny, DT_LEFT | DT_WORDBREAK);
-        int ty = bot.top + 108;
-        struct TL { const wchar_t* name; const wchar_t* desc; COLORREF col; };
-        TL tl[3] = { { L"警告", L"越过参考线且影响明显，优先处理。", RGB(185, 83, 93) }, { L"注意", L"偏离正常区间，建议复核与复测。", RGB(168, 116, 42) }, { L"建议", L"保留优化余量，可小步验证。", RGB(94, 106, 210) } };
-        for (int i = 0; i < 3; ++i) {
-            if (ty + 20 > bot.bottom - 22) break;
-            FillRound(dc, RECT{ lx, ty + 4, lx + 8, ty + 12 }, tl[i].col, tl[i].col, 4);
-            TextAt(dc, lx + 16, ty, tl[i].name, C_TEXT, g_fTiny);
-            TextAt(dc, lx + 50, ty, tl[i].desc, C_MUTED, g_fTiny);
-            ty += 20;
-        }
-        wchar_t cb2[64]; swprintf_s(cb2, L"%d 条结论 · 附数据依据", nCard);
-        TextAt(dc, lx, bot.bottom - 24, cb2, C_MUTED, g_fTiny);
-        int gx0 = lx + 286;
-        int availW = bot.right - 10 - gx0;
-        int availH = bot.bottom - bot.top - 14;
+
+        int gx0 = bot.left + 14;
+        int availW = bot.right - 14 - gx0;
+        int availH = bot.bottom - bot.top - 12;
         if (nCard > 0 && availW > 200 && availH > 60) {
             int cgap = 8, cols = 2, rows = (nCard + 1) / 2;
             int cw = (availW - cgap) / 2;
@@ -1352,9 +1338,9 @@ static void DrawReports(HDC dc, RECT body, double now) {
                 FillRound(dc, bd, bgc, bgc, 8);
                 TextBox(dc, bd, c.lvl == 0 ? L"警告" : (c.lvl == 1 ? L"注意" : L"建议"), tone, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 TextAt(dc, cr.left + 58, cr.top + 7, c.title.c_str(), C_TEXT, g_fBody);
-                RECT br{ cr.left + 10, cr.top + 25, cr.right - 10, cr.top + 52 };
+                RECT br{ cr.left + 12, cr.top + 26, cr.right - 12, cr.top + 54 };
                 TextBox(dc, br, c.body.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_WORDBREAK);
-                int bw = cr.right - cr.left - 24; int bxx = cr.left + 12; int byy = cr.top + 58;
+                int bw = cr.right - cr.left - 28; int bxx = cr.left + 14; int byy = cr.top + 60;
                 int fillw = (int)(bw * (c.ratio < 0.05 ? 0.05 : (c.ratio > 1.0 ? 1.0 : c.ratio)));
                 FillRound(dc, RECT{ bxx, byy, bxx + bw, byy + 4 }, RGB(232, 234, 240), RGB(232, 234, 240), 2);
                 FillRound(dc, RECT{ bxx, byy, bxx + fillw, byy + 4 }, tone, tone, 2);
