@@ -1769,9 +1769,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == 1) RefreshPoll();
-        else if (wp == 2) { SysTick(); InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == 2) { SysTick(); if (!IsIconic(hwnd)) InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 3) FrameTick();
-        else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); if (!IsIconic(hwnd)) InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 5) { if (NowSec() - g_obT0 > 0.5) KillTimer(hwnd, 5); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 6) { KillTimer(hwnd, 6); if (!g_st.running) EnsureMonitor(); }
         return 0;
