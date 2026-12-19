@@ -327,6 +327,69 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
 }
 
 // ---------------- pages ----------------
+#include <intrin.h>
+#include "amd_models.h"
+
+static std::wstring CpuNameString() {
+    wchar_t buf[160] = L""; HKEY k;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        DWORD sz = sizeof(buf), type = 0;
+        RegQueryValueExW(k, L"ProcessorNameString", nullptr, &type, (LPBYTE)buf, &sz);
+        RegCloseKey(k);
+    }
+    return buf;
+}
+static int AmdSpecBoostMHz(const std::wstring& cpuName) {
+    std::wstring kn;
+    for (wchar_t ch : cpuName) {
+        if (ch >= L'A' && ch <= L'Z') kn += (wchar_t)(ch + 32);
+        else if ((ch >= L'a' && ch <= L'z') || (ch >= L'0' && ch <= L'9')) kn += ch;
+    }
+    int best = 0; size_t bestLen = 0;
+    for (int i = 0; i < kAmdSpecCount; ++i) {
+        std::wstring key(kAmdSpecs[i].key);
+        if (key.size() <= bestLen) continue;
+        if (kn.find(key) != std::wstring::npos) { best = kAmdSpecs[i].boostMHz; bestLen = key.size(); }
+    }
+    return best;
+}
+static int CpuidFamModel(int& fam, int& model) {
+    int r[4]; __cpuid(r, 0); if (r[0] < 1) return 0;
+    __cpuid(r, 1); int eax = r[0];
+    int bf = (eax >> 8) & 0xF, ef = (eax >> 20) & 0xFF;
+    fam = (bf == 0xF) ? bf + ef : bf;
+    int bm = (eax >> 4) & 0xF, em = (eax >> 16) & 0xF;
+    model = (bf == 0xF) ? (bm | (em << 4)) : bm;
+    return 1;
+}
+static const wchar_t* AmdArchName(int fam, int model) {
+    int m = model & 0xFFF;
+    if (fam == 0x17) {
+        if (m == 0x01) return L"Zen (Summit Ridge)";
+        if (m == 0x08) return L"Zen+ (Pinnacle Ridge)";
+        if (m == 0x11) return L"Zen (Raven Ridge)";
+        if (m == 0x18) return L"Zen+ (Picasso)";
+        if (m == 0x20) return L"Zen (Dali)";
+        if (m == 0x31) return L"Zen2 (Rome)";
+        if (m == 0x60) return L"Zen2 (Renoir)";
+        if (m == 0x68) return L"Zen2 (Lucienne)";
+        if (m == 0x70 || m == 0x71) return L"Zen2 (Matisse)";
+        if (m == 0x90) return L"Zen2 (Van Gogh)";
+        return L"Zen 家族 (17h)";
+    }
+    if (fam == 0x19) {
+        if (m == 0x00 || m == 0x01) return L"Zen3 (Milan)";
+        if (m == 0x21) return L"Zen3 (Vermeer)";
+        if (m == 0x40 || m == 0x44) return L"Zen3+ (Rembrandt)";
+        if (m == 0x50) return L"Zen3 (Cezanne)";
+        if (m == 0x60 || m == 0x61) return L"Zen4 (Raphael)";
+        if (m == 0x70 || m == 0x74 || m == 0x75) return L"Zen4 (Phoenix/Hawk Point)";
+        return L"Zen3 / Zen4 家族 (19h)";
+    }
+    if (fam == 0x1A) return L"Zen5 (Granite Ridge / Turin)";
+    return L"AMD (未知家族)";
+}
+
 static void DrawMonitor(HDC dc, RECT body, double now) {
     const int gap = 10;
     int vis[10]; int nv = 0;
@@ -989,7 +1052,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         TextAt(dc, bot.left + 16, bot.top + 10, L"结论与建议", C_TEXT, g_fBody);
         std::vector<std::wstring> adv;
         if (s.l3Avg >= 25.0) { wchar_t b2[240]; swprintf_s(b2, L"• 超内存：L3 缺失率平均 %.1f%% 偏高，提升内存频率/收紧时序可减少缺失。", s.l3Avg); adv.push_back(b2); }
-        if (s.effAvg > 0) { double mxEff = 0; for (float f : d.effSeries) if (f > mxEff) mxEff = f; wchar_t b2[240]; if (mxEff <= 0) mxEff = s.effAvg; swprintf_s(b2, L"• 平均有效频率 %.0f MHz，最高 %.0f MHz；可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", s.effAvg, mxEff, mxEff + 200.0); adv.push_back(b2); }
+        if (s.effAvg > 0) { double mxEff = 0; for (float f : d.effSeries) if (f > mxEff) mxEff = f; wchar_t b2[300]; if (mxEff <= 0) mxEff = s.effAvg; int sb = AmdSpecBoostMHz(CpuNameString()); if (sb > 0) swprintf_s(b2, L"• 平均有效频率 %.0f MHz，最高 %.0f MHz；AMD 规格最高加速 %.0f MHz，可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", s.effAvg, mxEff, (double)sb, (double)sb + 200.0); else swprintf_s(b2, L"• 平均有效频率 %.0f MHz，最高 %.0f MHz；可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", s.effAvg, mxEff, mxEff + 200.0); adv.push_back(b2); }
         if (s.hasTemp) { wchar_t b2[200]; swprintf_s(b2, L"• 平均温度 %.1f °C。", s.tempAvg); adv.push_back(b2); }
         if (s.hasVid) { wchar_t b2[200]; swprintf_s(b2, L"• 平均 VID 电压 %.3f V。", s.vidAvg); adv.push_back(b2); }
         if (s.hasFrame) { wchar_t b2[220]; swprintf_s(b2, L"• 帧时间 平均 %.2f ms / p99 %.2f / 最大 %.2f ms。", s.frameAvg, s.frameP99, s.frameMax); adv.push_back(b2); }
@@ -1457,6 +1520,7 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
     TextAt(dc, card.left + 20, card.top + 56, cpuName[0] ? cpuName : L"(未知处理器)", C_TEXT, g_fBody);
     wchar_t info[220];
     swprintf_s(info, L"逻辑核心 %d · 实测主频 %.0f MHz · 标称 %.0f MHz", g_st.coresKnown, g_st.sys.BaseMHz(), g_st.sys.NominalMHz());
+    { int ff = 0, mm = 0; if (CpuidFamModel(ff, mm)) { wchar_t ai[240]; int sb = AmdSpecBoostMHz(cpuName[0] ? cpuName : L""); if (sb > 0) swprintf_s(ai, L"%s · 架构 %s · 最高加速 %.0f MHz（AMD 规格）", info, AmdArchName(ff, mm), (double)sb); else swprintf_s(ai, L"%s · 架构 %s", info, AmdArchName(ff, mm)); wcscpy_s(info, ai); } }
     TextAt(dc, card.left + 20, card.top + 82, info, C_MUTED, g_fSmall);
 
     TextAt(dc, card.left + 20, card.top + 122, L"核心显示选择（点击切换）", C_MUTED, g_fSmall);
