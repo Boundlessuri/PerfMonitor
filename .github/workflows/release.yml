@@ -10,12 +10,17 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v4
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          gh release delete "${{ github.ref_name }}" --yes || true
+          sleep 3
           gh release create "${{ github.ref_name }}" release/*.exe \
             --title "男娘绒布球生命体征检测器 ${{ github.ref_name }}" \
             --notes "男娘绒布球生命体征检测器 ${{ github.ref_name }}
