@@ -369,6 +369,11 @@ static void DrawMonitor(HDC dc, RECT body, double now) {
         bool ok = !g_st.temp.Empty();
         swprintf_s(val, ok ? L"%.1f °C" : L"不可用", g_st.temp.Last());
         swprintf_s(sub, ok ? L"avg %.1f  p99 %.1f  max %.1f" : L"本机无温度传感器接口", s.avg, s.p99, s.mx);
+        if (g_st.sysLast.ccdCount > 0 && ok) {
+            wchar_t ccd[72]; swprintf_s(ccd, L"  · CCD1 %.1f", g_st.sysLast.ccd[0]);
+            if (g_st.sysLast.ccdCount > 1) { wchar_t c2[40]; swprintf_s(c2, L" / CCD2 %.1f", g_st.sysLast.ccd[1]); wcscat_s(ccd, c2); }
+            wcscat_s(sub, ccd);
+        }
         DrawChartCard(dc, cell(0, 3), L"温度 (°C)", val, sub, g_st.temp, now, C_RED, 0, true, 1, L"");
     }
     {

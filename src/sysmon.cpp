@@ -116,6 +116,49 @@ static bool AmdVid(double& out) {
     return false;
 }
 
+static int AmdCcdOffset(int fam, int model, int& maxCcd) {
+    int m = model & 0xFF;
+    if (fam == 0x17) {
+        if (m == 0x01 || m == 0x08 || m == 0x11 || m == 0x18 || m == 0x31 || m == 0x47 || m == 0x60 || m == 0x68 || m == 0x71) { maxCcd = 4; return 0x154; }
+        if (m >= 0xA0 && m <= 0xAF) { maxCcd = 8; return 0x300; }
+        return 0;
+    }
+    if (fam == 0x19) {
+        if (m == 0x00 || m == 0x01 || m == 0x08 || m == 0x21 || (m >= 0x50 && m <= 0x5F)) { maxCcd = 8; return 0x154; }
+        if ((m >= 0x40 && m <= 0x4F) || (m >= 0x10 && m <= 0x1F) || (m >= 0xA0 && m <= 0xAF)) { maxCcd = 8; return 0x300; }
+        if ((m >= 0x60 && m <= 0x6F) || (m >= 0x70 && m <= 0x7F)) { maxCcd = 8; return 0x308; }
+        return 0;
+    }
+    if (fam == 0x1A) {
+        if (m <= 0x1F) { maxCcd = 8; return 0x1F0; }
+        if (m >= 0x40 && m <= 0x4F) { maxCcd = 8; return 0x308; }
+        return 0;
+    }
+    return 0;
+}
+
+static void AmdReadCcd(double* out, int& cnt) {
+    cnt = 0;
+    int regs[4];
+    __cpuid(regs, 0);
+    if (regs[0] < 1) return;
+    __cpuid(regs, 1);
+    int eax = regs[0];
+    int baseFam = (eax >> 8) & 0xF, extFam = (eax >> 20) & 0xFF;
+    int fam = (baseFam == 0xF) ? (baseFam + extFam) : baseFam;
+    int baseModel = (eax >> 4) & 0xF, extModel = (eax >> 16) & 0xF;
+    int model = (baseFam == 0xF) ? (baseModel | (extModel << 4)) : baseModel;
+    int maxCcd = 0; int off = AmdCcdOffset(fam, model, maxCcd);
+    if (!off || !AmdSmnOpen()) return;
+    for (int i = 0; i < maxCcd && cnt < 8; ++i) {
+        ULONG v = AmdSmnRead(0x00059800u + (ULONG)off + 4u * (ULONG)i);
+        if (v == 0xFFFFFFFFu || v == 0) continue;
+        if (!(v & 0x800u)) continue;
+        double t = (double)(v & 0x7FFu) * 0.125 - 49.0;
+        if (t > -30.0 && t < 150.0) out[cnt++] = t;
+    }
+}
+
 static bool AmdCpuTemp(double& out) {
     if (!AmdSmnOpen()) return false;
     ULONG v = AmdSmnRead(0x00059800u);
@@ -184,6 +227,7 @@ bool SysMon::Sample(SysMetrics& out) {
 
     if (!out.hasTemp) { double t; if (AmdCpuTemp(t)) { out.tempC = t; out.hasTemp = true; } }
     if (!out.hasVid) { double v; if (AmdVid(v)) { out.vidV = v; out.hasVid = true; } }
+    AmdReadCcd(out.ccd, out.ccdCount);
     out.effMHz = out.baseMHz * (out.perfPct / 100.0);
     return true;
 }

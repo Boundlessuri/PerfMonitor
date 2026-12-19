@@ -11,6 +11,8 @@ struct SysMetrics {
     bool hasTemp = false;
     double vidV = 0;      // 0 when unavailable
     bool hasVid = false;
+    double ccd[8] = { 0 };   // per-CCD die temperatures (Tccd)
+    int ccdCount = 0;
 };
 
 // Reads CPU frequency / power / (optional) temperature and voltage.
