@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <fstream>
 #include <dwmapi.h>
+#include <commdlg.h>
 
 #undef min
 #undef max
@@ -54,6 +55,8 @@ static RECT g_onboardBtn{};
 static bool g_showOnboarding = true;
 static bool g_coreOn[16];
 static RECT g_coreRects[16];
+static std::wstring g_uprofPath;
+static RECT g_uprofBtn{};
 
 static double NowSec() { return (double)GetTickCount64() / 1000.0; }
 
@@ -852,6 +855,16 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
         TextBox(dc, tr, notes[i], C_MUTED, g_fSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         ny += 32;
     }
+
+    bool uprofOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
+    TextAt(dc, rc2.left + 20, ny + 6, uprofOk ? L"uProf 引擎: 已检测到 ✓" : L"uProf 引擎: 未找到 ✗（需安装 AMD uProf）",
+           uprofOk ? C_GREEN : C_RED, g_fSmall);
+    std::wstring pathLine = GetUProfExePath();
+    RECT pr{ rc2.left + 20, ny + 28, rc2.right - 20, ny + 48 };
+    TextBox(dc, pr, pathLine.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    g_uprofBtn = RECT{ rc2.left + 20, rc2.bottom - 62, rc2.left + 220, rc2.bottom - 20 };
+    FillRound(dc, g_uprofBtn, RGB(52, 20, 24), C_ACCENT, 12);
+    TextBox(dc, g_uprofBtn, L"选择 AMDuProfPcm.exe…", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 static void HandleClick(HWND hwnd, int x, int y) {
@@ -904,6 +917,28 @@ static void HandleClick(HWND hwnd, int x, int y) {
             if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
     } else if (g_st.page == 1) {
+        if (PtInRect(&g_uprofBtn, pt)) {
+            wchar_t file[MAX_PATH] = { 0 };
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = L"AMDuProfPcm.exe\0AMDuProfPcm.exe\0*.*\0*.*\0";
+            ofn.lpstrFile = file;
+            ofn.nMaxFile = MAX_PATH;
+            ofn.lpstrTitle = L"选择 AMDuProfPcm.exe";
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+            if (GetOpenFileNameW(&ofn)) {
+                g_uprofPath = file;
+                SetUProfExePath(g_uprofPath);
+                wchar_t appdata[MAX_PATH] = { 0 };
+                GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+                std::wstring p = std::wstring(appdata) + L"\\PerfMonitor\\uprof_path.txt";
+                FILE* fp = nullptr;
+                if (_wfopen_s(&fp, p.c_str(), L"w, ccs=UTF-8") == 0 && fp) { fwprintf(fp, L"%s", g_uprofPath.c_str()); fclose(fp); }
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return;
+        }
         for (int i = 0; i < 16; ++i) {
             if (PtInRect(&g_coreRects[i], pt)) { g_coreOn[i] = !g_coreOn[i]; InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
@@ -1199,6 +1234,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     g_sideBrush = CreateSolidBrush(C_SIDE);
 
     g_st.sys.Init();
+
+    {
+        wchar_t ad[MAX_PATH] = { 0 };
+        GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
+        CreateDirectoryW((std::wstring(ad) + L"\\PerfMonitor").c_str(), nullptr);
+        std::wstring pf = std::wstring(ad) + L"\\PerfMonitor\\uprof_path.txt";
+        FILE* fp = nullptr;
+        if (_wfopen_s(&fp, pf.c_str(), L"r, ccs=UTF-8") == 0 && fp) {
+            wchar_t buf[512] = { 0 };
+            if (fgetws(buf, 512, fp)) g_uprofPath = buf;
+            fclose(fp);
+            while (!g_uprofPath.empty() && (g_uprofPath.back() == L'\n' || g_uprofPath.back() == L'\r' || g_uprofPath.back() == L' ')) g_uprofPath.pop_back();
+        }
+        if (!g_uprofPath.empty()) SetUProfExePath(g_uprofPath);
+    }
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc;

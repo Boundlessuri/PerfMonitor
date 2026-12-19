@@ -21,6 +21,10 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
 // live plotting is achieved by running short collections back to back and
 // draining each finished report. Per-core data is only available from
 // `collect -A core`; `top` streams live but is limited to system aggregates.
+// Overrides the AMDuProfPcm.exe path used for collection.
+void SetUProfExePath(const std::wstring& path);
+const std::wstring& GetUProfExePath();
+
 class UProfCollector {
 public:
     // targetPid: 0 = system-wide. uProf only binds collection lifetime to the

@@ -13,8 +13,11 @@
 
 #pragma comment(lib, "shlwapi.lib")
 
-static const wchar_t* kUProfExe =
+static std::wstring g_uprofExe =
     L"C:\\Program Files\\AMD\\AMDuProf\\bin\\AMDuProfPcm.exe";
+
+void SetUProfExePath(const std::wstring& path) { if (!path.empty()) g_uprofExe = path; }
+const std::wstring& GetUProfExePath() { return g_uprofExe; }
 
 // uProf mangles non-ASCII paths into OEM bytes and then cannot open them, so
 // every path handed to it stays pure ASCII.
@@ -316,11 +319,11 @@ bool UProfCollector::LaunchRound() {
     if (targetPid_ > 0) {
         swprintf_s(cmd,
             L"\"%s\" -i \"%s\" -A core -d %d -I %d -r -p %d -O \"%s\"",
-            kUProfExe, conf.c_str(), roundSec_, intervalMs_, targetPid_, dir.c_str());
+            g_uprofExe.c_str(), conf.c_str(), roundSec_, intervalMs_, targetPid_, dir.c_str());
     } else {
         swprintf_s(cmd,
             L"\"%s\" -i \"%s\" -A core -d %d -I %d -r -O \"%s\"",
-            kUProfExe, conf.c_str(), roundSec_, intervalMs_, dir.c_str());
+            g_uprofExe.c_str(), conf.c_str(), roundSec_, intervalMs_, dir.c_str());
     }
 
     // uProf explains failures only on stderr; keep it so the UI can report the
