@@ -2236,6 +2236,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     wc.lpszClassName = L"PerfMonWnd";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = g_bgBrush;
+    wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowW(L"PerfMonWnd", L"CPU Performance Monitor", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,

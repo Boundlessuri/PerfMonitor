@@ -1,3 +1,4 @@
+1 ICON "app.ico"
 #include <winver.h>
 101 RCDATA "PerfMonitor.exe"
 103 RCDATA "inpoutx64.sys"

@@ -110,7 +110,3 @@ build.bat            :: 输出 build\男娘绒布球生命体征检测器.exe（
 ## 许可
 
 MIT。见 [LICENSE](LICENSE)；第三方致谢见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
----
-
-「因为全都是我的血汗。」
