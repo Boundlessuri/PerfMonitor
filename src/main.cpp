@@ -610,8 +610,12 @@ static void DrawReportCores(HDC dc, RECT rp, double now) {
     TextBox(dc, g_repBackRect, L"← 返回报告", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     TextAt(dc, rp.left + 136, rp.top + 12, L"报告 / 分核占用", C_MUTED, g_fSmall);
     TextAt(dc, rp.left + 18, rp.top + 46, L"分核占用 · 各核心", C_TEXT, g_fH1);
-    wchar_t sub[128]; swprintf_s(sub, L"共 %d 个核心 · 点某个核心查看它的时间序列", (int)d.coreSeries.size());
-    TextAt(dc, rp.left + 18, rp.top + 78, sub, C_MUTED, g_fSmall);
+    { int bn = (int)d.coreSeries.size(); double tot = 0; int busiest = -1, idlest = -1; double bv = -1, lv = 1e9; int samples = 0;
+      for (int i = 0; i < bn; ++i) { double a = 0, q = 0, m = 0; VecStats(d.coreSeries[i], a, q, m); tot += a; if (a > bv) { bv = a; busiest = i; } if (a < lv) { lv = a; idlest = i; } if ((int)d.coreSeries[i].size() > samples) samples = (int)d.coreSeries[i].size(); }
+      wchar_t sub[200];
+      if (bn > 0) swprintf_s(sub, L"均值 %.1f%% · 最忙 C%d %.1f%% · 最闲 C%d %.1f%% · 样本 %d", tot / bn, busiest, bv, idlest, lv, samples);
+      else swprintf_s(sub, L"共 0 个核心");
+      TextAt(dc, rp.left + 18, rp.top + 78, sub, C_MUTED, g_fSmall); }
     int cols = 4, gx = 10, gy = 10;
     int cw = (rp.right - rp.left - 36 - (cols - 1) * gx) / cols;
     int chh = 112;
@@ -623,8 +627,7 @@ static void DrawReportCores(HDC dc, RECT rp, double now) {
         if (r.bottom > rp.bottom - 12) break;
         g_repCoreRects[i] = r;
         FillRound(dc, r, C_BG, C_BORDER, 10);
-        wchar_t nm[24]; swprintf_s(nm, L"C%d", i);
-        TextAt(dc, r.left + 12, r.top + 8, nm, C_TEXT, g_fBody);
+        { double a0 = 0, q0 = 0, m0 = 0; VecStats(d.coreSeries[i], a0, q0, m0); const wchar_t* stt = a0 >= 70 ? L"偏忙" : (a0 >= 25 ? L"均衡" : L"空闲"); COLORREF stc = a0 >= 70 ? C_RED : (a0 >= 25 ? C_GREEN : C_MUTED); wchar_t nm[32]; swprintf_s(nm, L"C%d · %s", i, stt); TextAt(dc, r.left + 12, r.top + 8, nm, stc, g_fSmall); }
         const std::vector<float>& cs = d.coreSeries[i];
         double avg = 0, p99 = 0, mx = 0; VecStats(cs, avg, p99, mx);
         wchar_t vb[32]; swprintf_s(vb, cs.empty() ? L"—" : L"%.1f %%", avg);
