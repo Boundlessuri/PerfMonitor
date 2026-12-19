@@ -56,8 +56,9 @@ static bool g_showOnboarding = true;
 static bool g_recording = false;
 static double g_recStart = 0.0;
 static RECT g_tourBtn{};
-static bool g_coreOn[16];
-static RECT g_coreRects[16];
+static const int kMaxCores = 64;
+static bool g_coreOn[kMaxCores];
+static RECT g_coreRects[kMaxCores];
 static std::wstring g_uprofPath;
 static RECT g_uprofBtn{};
 static RECT g_uprofChip{};
@@ -208,7 +209,7 @@ static void DrawCoreCard(HDC dc, RECT r, double now) {
     // value = average util; sub shows peak
     double sum = 0; int n = 0; double mx = 0;
     for (size_t ci = 0; ci < g_st.util.size(); ++ci) {
-        if (ci < 16 && !g_coreOn[ci]) continue;
+        if (ci < (size_t)kMaxCores && !g_coreOn[ci]) continue;
         for (auto& pt : g_st.util[ci].p) if (pt.t >= now - kWin) { sum += pt.v; ++n; if (pt.v > mx) mx = pt.v; }
     }
     double avg = n ? sum / n : 0;
@@ -236,7 +237,7 @@ static void DrawCoreCard(HDC dc, RECT r, double now) {
     int saved = SaveDC(dc); SelectClipRgn(dc, clip);
     double t0 = now - kWin;
     for (size_t ci = 0; ci < g_st.util.size(); ++ci) {
-        if (ci < 16 && !g_coreOn[ci]) continue;
+        if (ci < (size_t)kMaxCores && !g_coreOn[ci]) continue;
         HPEN pen = CreatePen(PS_SOLID, 1, pal[ci % 8]);
         HGDIOBJ oldPen = SelectObject(dc, pen);
         bool has = false; POINT prev{};
@@ -255,13 +256,15 @@ static void DrawCoreCard(HDC dc, RECT r, double now) {
 
     // legend (right-aligned so it never covers the title)
     int onCount = 0;
-    for (size_t ci = 0; ci < g_st.util.size() && ci < 16; ++ci) if (g_coreOn[ci]) ++onCount;
-    int lx = r.right - 12 - onCount * 26;
+    for (size_t ci = 0; ci < g_st.util.size() && ci < (size_t)kMaxCores; ++ci) if (g_coreOn[ci]) ++onCount;
+    int stepLx = (onCount > 12) ? 17 : 26;
+    int lx = r.right - 12 - onCount * stepLx;
     for (size_t ci = 0; ci < g_st.util.size(); ++ci) {
-        if (ci < 16 && !g_coreOn[ci]) continue;
+        if (ci < (size_t)kMaxCores && !g_coreOn[ci]) continue;
+        if (stepLx == 17 && (ci % 2) == 1) { lx += stepLx; continue; }
         wchar_t lb[16]; swprintf_s(lb, L"C%zu", ci);
         TextAt(dc, lx, r.top + 9, lb, pal[ci % 8], g_fTiny);
-        lx += 26;
+        lx += stepLx;
     }
 }
 
@@ -1122,16 +1125,22 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
 
     TextAt(dc, card.left + 20, card.top + 122, L"核心显示选择（点击切换）", C_MUTED, g_fSmall);
     int x = card.left + 20, y = card.top + 152;
-    for (int i = 0; i < g_st.coresKnown && i < 16; ++i) {
-        int col = i % 4, row = i / 4;
-        RECT r{ x + col * 124, y + row * 56, x + col * 124 + 114, y + row * 56 + 46 };
+    int nC = g_st.coresKnown; if (nC > kMaxCores) nC = kMaxCores; if (nC < 1) nC = 1;
+    int cols = (nC > 16) ? 8 : 4;
+    int gridW = card.right - 24 - x;
+    int cellW = gridW / cols;
+    int cellH = 42; int gapY = 50;
+    for (int i = 0; i < nC; ++i) {
+        int col = i % cols, row = i / cols;
+        RECT r{ x + col * cellW, y + row * gapY, x + col * cellW + cellW - 8, y + row * gapY + cellH };
         g_coreRects[i] = r;
         bool on = g_coreOn[i];
-        FillRound(dc, r, on ? RGB(238, 240, 251) : C_BG, on ? C_ACCENT : C_BORDER, 12);
-        wchar_t lbl[32]; swprintf_s(lbl, L"C%d  %s", i, on ? L"ON" : L"OFF");
-        TextBox(dc, r, lbl, on ? C_TEXT : C_MUTED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        FillRound(dc, r, on ? RGB(238, 240, 251) : C_BG, on ? C_ACCENT : C_BORDER, 10);
+        wchar_t lbl[32];
+        if (cols > 4) swprintf_s(lbl, L"C%d", i); else swprintf_s(lbl, L"C%d  %s", i, on ? L"ON" : L"OFF");
+        TextBox(dc, r, lbl, on ? C_TEXT : C_MUTED, (cols > 4) ? g_fTiny : g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    TextAt(dc, card.left + 20, y + 4 * 56 + 12, L"关闭某些核心可只看关心的曲线；不影响实际采集。", C_MUTED, g_fTiny);
+    { int rows = (nC + cols - 1) / cols; TextAt(dc, card.left + 20, y + rows * gapY + 10, L"关闭某些核心可只看关心的曲线；不影响实际采集。", C_MUTED, g_fTiny); }
 
     RECT rc2{ card.right + 12, body.top, body.right, body.bottom };
     FillRound(dc, rc2, C_CARD, C_BORDER, 14);
@@ -1141,7 +1150,7 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
         L"· 帧时间：DXGI ETW (Microsoft-Windows-DXGI)",
         L"· 频率：TSC 实测主频 × PDH % Processor Performance",
         L"· 功耗：PDH Energy Meter (RAPL Package)",
-        L"· 温度 / VID：需要传感器驱动；本机不可用时显示「不可用」",
+        L"· 温度 / VID：直接读 AMD SMN 寄存器（内置 inpoutx64 内核驱动）",
         L"· 单实例运行；开始采集需点 Start",
     };
     int ny = rc2.top + 60;
@@ -1167,7 +1176,7 @@ static void SaveCorePrefs() {
     std::wstring dir = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring p = dir + L"\\cores.txt";
     FILE* f = nullptr; if (_wfopen_s(&f, p.c_str(), L"w, ccs=UTF-8") == 0 && f) {
-        for (int i = 0; i < 16; ++i) fwprintf(f, i == 15 ? L"%d" : L"%d,", g_coreOn[i] ? 1 : 0);
+        for (int i = 0; i < kMaxCores; ++i) fwprintf(f, i == kMaxCores - 1 ? L"%d" : L"%d,", g_coreOn[i] ? 1 : 0);
         fclose(f);
     }
 }
@@ -1178,7 +1187,7 @@ static void LoadCorePrefs() {
     wchar_t buf[256] = { 0 };
     if (fgetws(buf, 256, f)) {
         int idx = 0; wchar_t* ctx = nullptr; wchar_t* tok = wcstok(buf, L",\r\n", &ctx);
-        while (tok && idx < 16) { g_coreOn[idx++] = (_wtoi(tok) != 0); tok = wcstok(nullptr, L",\r\n", &ctx); }
+        while (tok && idx < kMaxCores) { g_coreOn[idx++] = (_wtoi(tok) != 0); tok = wcstok(nullptr, L",\r\n", &ctx); }
     }
     fclose(f);
 }
@@ -1252,7 +1261,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             }
             return;
         }
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < kMaxCores; ++i) {
             if (PtInRect(&g_coreRects[i], pt)) { g_coreOn[i] = !g_coreOn[i]; SaveCorePrefs(); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
     }
@@ -1477,7 +1486,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         g_btn = CreateWindowW(L"BUTTON", L"Start", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 90, 30, hwnd, (HMENU)1001, nullptr, nullptr);
 
-        for (int i = 0; i < 16; ++i) g_coreOn[i] = true;
+        for (int i = 0; i < kMaxCores; ++i) g_coreOn[i] = true;
+        { SYSTEM_INFO si{}; GetSystemInfo(&si); g_st.coresKnown = (int)si.dwNumberOfProcessors; if (g_st.coresKnown < 1) g_st.coresKnown = 1; if (g_st.coresKnown > kMaxCores) g_st.coresKnown = kMaxCores; }
         LoadCorePrefs();
         g_selProc = -1;
 
