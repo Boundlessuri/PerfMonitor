@@ -274,9 +274,9 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
     TextAt(dc, 18, 18, L"PerfMonitor", C_TEXT, g_fTitle);
     TextAt(dc, 18, 42, L"CPU 性能监视器", C_MUTED, g_fTiny);
 
-    const wchar_t* names[5] = { L"监控", L"处理器", L"报告", L"结果", L"当前状态" };
+    const wchar_t* names[3] = { L"监控", L"处理器", L"报告" };
     int y = 92;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
         RECT r{ 10, y, SIDEBAR_W - 10, y + 42 };
         g_navRects[i] = r;
         if (i == g_st.page) {
@@ -497,6 +497,9 @@ static void LoadReportDetail(int idx) {
         };
         if (k == L"series_ipc") parseSeries(g_st.detail.ipcSeries);
         else if (k == L"series_frame") parseSeries(g_st.detail.frameSeries);
+        else if (k == L"series_l3") parseSeries(g_st.detail.l3Series);
+        else if (k == L"series_eff") parseSeries(g_st.detail.effSeries);
+        else if (k == L"series_power") parseSeries(g_st.detail.powerSeries);
     }
     fclose(f);
     g_st.detail.loaded = true;
@@ -519,15 +522,49 @@ static void DrawSpark(HDC dc, RECT r, const std::vector<float>& vals, COLORREF c
     SelectObject(dc, op); DeleteObject(pen);
 }
 
+static double g_resT0 = 0.0;   // report result animation start
+
+static void DrawRepSpark(HDC dc, RECT r, const std::vector<float>& v, COLORREF col, double reveal) {
+    if (v.size() < 2 || reveal <= 0) return;
+    float mn = v[0], mx = v[0];
+    for (float x : v) { if (x < mn) mn = x; if (x > mx) mx = x; }
+    if (mx - mn < 1e-6f) mx = mn + 1.0f;
+    int w = (int)((r.right - r.left) * reveal);
+    if (w < 2) return;
+    HRGN clip = CreateRectRgn(r.left, r.top, r.left + w, r.bottom);
+    int sv = SaveDC(dc); SelectClipRgn(dc, clip);
+    HPEN pen = CreatePen(PS_SOLID, 2, col);
+    HGDIOBJ op = SelectObject(dc, pen);
+    POINT prev{};
+    for (size_t i = 0; i < v.size(); ++i) {
+        int x = r.left + (int)((double)i / (double)(v.size() - 1) * (r.right - r.left));
+        int y = r.bottom - (int)((v[i] - mn) / (mx - mn) * (r.bottom - r.top));
+        if (i == 0) prev = POINT{ x, y };
+        else { MoveToEx(dc, prev.x, prev.y, nullptr); LineTo(dc, x, y); prev = POINT{ x, y }; }
+    }
+    SelectObject(dc, op); DeleteObject(pen);
+    RestoreDC(dc, sv); DeleteObject(clip);
+}
+
+static void VecStats(const std::vector<float>& v, double& avg, double& p99, double& mx) {
+    avg = p99 = mx = 0;
+    if (v.empty()) return;
+    std::vector<float> s = v;
+    double sum = 0; mx = s[0];
+    for (float x : s) { sum += x; if (x > mx) mx = x; }
+    avg = sum / s.size();
+    std::sort(s.begin(), s.end());
+    size_t i = (size_t)std::min<double>((double)s.size() - 1.0, 0.99 * (double)(s.size() - 1));
+    p99 = s[i];
+}
+
 static void DrawReports(HDC dc, RECT body, double now) {
-    (void)now;
-    RECT lp{ body.left, body.top, body.left + 360, body.bottom };
+    RECT lp{ body.left, body.top, body.left + 330, body.bottom };
     FillRound(dc, lp, C_CARD, C_BORDER, 10);
     TextAt(dc, lp.left + 16, lp.top + 12, L"历史报告", C_TEXT, g_fBody);
-    TextAt(dc, lp.right - 110, lp.top + 14, L"每次 Stop 自动保存", C_MUTED, g_fTiny);
 
     g_repRects.clear();
-    int y = lp.top + 46;
+    int y = lp.top + 44;
     if (g_st.reports.empty()) {
         RECT tr{ lp.left + 16, lp.top + 90, lp.right - 16, lp.top + 160 };
         TextBox(dc, tr, L"还没有报告。\n完成一次采集并点 Stop 后会自动保存到这里。", C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
@@ -538,7 +575,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         g_repRects.push_back(rr);
         bool sel = ((int)i == g_st.selReport);
         if (sel) FillRound(dc, rr, C_SELBG, C_SELBG, 8);
-        TextAt(dc, rr.left + 12, rr.top + 6, g_st.reports[i].name.c_str(), sel ? C_TEXT : C_TEXT, g_fSmall);
+        TextAt(dc, rr.left + 12, rr.top + 6, g_st.reports[i].name.c_str(), C_TEXT, g_fSmall);
         wchar_t sub[96];
         swprintf_s(sub, L"%d 样本 · %.1fs", g_st.reports[i].samples, g_st.reports[i].duration);
         TextAt(dc, rr.left + 12, rr.top + 26, sub, C_MUTED, g_fTiny);
@@ -549,50 +586,78 @@ static void DrawReports(HDC dc, RECT body, double now) {
     FillRound(dc, rp, C_CARD, C_BORDER, 10);
     if (g_st.selReport < 0 || !g_st.detail.loaded) {
         RECT tr{ rp.left + 20, rp.top + 20, rp.right - 20, rp.top + 80 };
-        TextBox(dc, tr, L"在左侧选择一份报告查看详情。", C_MUTED, g_fBody, DT_LEFT | DT_WORDBREAK);
+        TextBox(dc, tr, L"在左侧选择一份报告查看结果。", C_MUTED, g_fBody, DT_LEFT | DT_WORDBREAK);
         return;
     }
-    const ReportSummary& s = g_st.detail.s;
-    TextAt(dc, rp.left + 20, rp.top + 14, s.name.c_str(), C_TEXT, g_fH1);
+    const ReportDetail& d = g_st.detail;
+    const ReportSummary& s = d.s;
+    TextAt(dc, rp.left + 20, rp.top + 12, s.name.c_str(), C_TEXT, g_fH1);
     wchar_t line[200];
     swprintf_s(line, L"样本 %d · 时长 %.1f s", s.samples, s.duration);
-    TextAt(dc, rp.left + 20, rp.top + 42, line, C_MUTED, g_fSmall);
+    TextAt(dc, rp.left + 20, rp.top + 40, line, C_MUTED, g_fSmall);
 
-    struct Row { const wchar_t* name; wchar_t val[64]; };
-    Row rows[8];
-    int nr = 0;
-    swprintf_s(rows[nr].val, L"平均 %.3f", s.ipcAvg); rows[nr++].name = L"IPC";
-    swprintf_s(rows[nr].val, L"平均 %.2f %%  (延迟 %.1f cyc)", s.l3Avg, s.l3LatAvg); rows[nr++].name = L"L3 缺失率";
-    swprintf_s(rows[nr].val, L"平均 %.1f MHz", s.effAvg); rows[nr++].name = L"有效频率";
-    swprintf_s(rows[nr].val, L"平均 %.1f W", s.powerAvg); rows[nr++].name = L"功耗";
-    if (s.hasFrame) swprintf_s(rows[nr].val, L"平均 %.2f ms · p99 %.2f · 最大 %.2f", s.frameAvg, s.frameP99, s.frameMax);
-    else swprintf_s(rows[nr].val, L"无帧数据");
-    rows[nr++].name = L"帧时间";
-    if (s.hasTemp) swprintf_s(rows[nr].val, L"平均 %.1f °C", s.tempAvg); else swprintf_s(rows[nr].val, L"不可用");
-    rows[nr++].name = L"温度";
-    if (s.hasVid) swprintf_s(rows[nr].val, L"平均 %.3f V", s.vidAvg); else swprintf_s(rows[nr].val, L"不可用");
-    rows[nr++].name = L"VID 电压";
-
-    int ry = rp.top + 76;
-    for (int i = 0; i < nr; ++i) {
-        TextAt(dc, rp.left + 20, ry, rows[i].name, C_MUTED, g_fSmall);
-        TextAt(dc, rp.left + 140, ry, rows[i].val, C_TEXT, g_fSmall);
-        ry += 26;
+    struct RowDef { const wchar_t* name; const std::vector<float>* ser; int dec; COLORREF col; };
+    RowDef rows[] = {
+        { L"IPC", &d.ipcSeries, 3, C_ACCENT },
+        { L"L3 缺失率", &d.l3Series, 2, C_ORANGE },
+        { L"有效频率", &d.effSeries, 0, C_CYAN },
+        { L"功耗", &d.powerSeries, 1, C_PURPLE },
+        { L"帧时间", &d.frameSeries, 2, C_GREEN },
+    };
+    const int n = 5;
+    int top = rp.top + 68;
+    int rowH = 46, gap = 6;
+    for (int i = 0; i < n; ++i) {
+        double t = now - g_resT0 - 0.12 - i * 0.045;
+        double p = t <= 0 ? 0.0 : (t >= 0.42 ? 1.0 : t / 0.42);
+        if (p <= 0) continue;
+        double ease = 1.0 - pow(1.0 - p, 5);
+        int dy = (int)((1.0 - ease) * 8);
+        RECT r{ rp.left + 12, top + i * (rowH + gap) + dy, rp.right - 12, top + i * (rowH + gap) + dy + rowH };
+        FillRound(dc, r, C_BG, C_BORDER, 10);
+        RowDef& rd = rows[i];
+        const std::vector<float>& v = *rd.ser;
+        double avg = 0, p99 = 0, mx = 0;
+        VecStats(v, avg, p99, mx);
+        HBRUSH b = CreateSolidBrush(rd.col);
+        RECT dot{ r.left + 14, r.top + 18, r.left + 24, r.top + 28 };
+        HGDIOBJ ob = SelectObject(dc, b); HGDIOBJ onp = SelectObject(dc, GetStockObject(NULL_PEN));
+        Ellipse(dc, dot.left, dot.top, dot.right, dot.bottom);
+        SelectObject(dc, onp); SelectObject(dc, ob); DeleteObject(b);
+        TextAt(dc, r.left + 34, r.top + 14, rd.name, C_TEXT, g_fBody);
+        wchar_t vbuf[64], sub[128];
+        if (!v.empty()) swprintf_s(vbuf, L"%.*f", rd.dec, (double)v.back()); else wcscpy_s(vbuf, L"—");
+        TextAt(dc, r.left + 150, r.top + 11, vbuf, C_TEXT, g_fH1);
+        if (!v.empty()) swprintf_s(sub, L"avg %.*f   p99 %.*f   max %.*f", rd.dec, avg, rd.dec, p99, rd.dec, mx);
+        else wcscpy_s(sub, L"无数据");
+        TextAt(dc, r.left + 270, r.top + 16, sub, C_MUTED, g_fSmall);
+        RECT sp{ r.right - 340, r.top + 6, r.right - 14, r.bottom - 6 };
+        double sp0 = now - g_resT0 - 0.12 - i * 0.070;
+        double spP = sp0 <= 0 ? 0.0 : (sp0 >= 0.86 ? 1.0 : sp0 / 0.86);
+        double se = spP <= 0 ? 0.0 : (spP >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * spP));
+        DrawRepSpark(dc, sp, v, rd.col, se);
     }
 
-    // sparklines
-    RECT si{ rp.left + 20, ry + 16, rp.right - 20, ry + 16 + 100 };
-    if (si.bottom < rp.bottom - 60 && g_st.detail.ipcSeries.size() > 1) {
-        TextAt(dc, si.left, si.top - 16, L"IPC 走势", C_MUTED, g_fTiny);
-        DrawSpark(dc, si, g_st.detail.ipcSeries, C_ACCENT);
-    }
-    RECT sf{ rp.left + 20, si.bottom + 34, rp.right - 20, si.bottom + 34 + 100 };
-    if (sf.bottom < rp.bottom - 10 && g_st.detail.frameSeries.size() > 1) {
-        TextAt(dc, sf.left, sf.top - 16, L"帧时间走势 (ms)", C_MUTED, g_fTiny);
-        DrawSpark(dc, sf, g_st.detail.frameSeries, C_GREEN);
+    int ay = top + n * (rowH + gap) + 8;
+    RECT bot{ rp.left + 12, ay, rp.right - 12, rp.bottom - 12 };
+    if (bot.bottom > bot.top + 30) {
+        FillRound(dc, bot, C_BG, C_BORDER, 12);
+        TextAt(dc, bot.left + 16, bot.top + 10, L"结论与建议", C_TEXT, g_fBody);
+        std::vector<std::wstring> adv;
+        if (s.l3Avg >= 25.0) { wchar_t b2[240]; swprintf_s(b2, L"• 超内存：L3 缺失率平均 %.1f%% 偏高，提升内存频率/收紧时序可减少缺失。", s.l3Avg); adv.push_back(b2); }
+        if (s.effAvg > 0) { wchar_t b2[200]; swprintf_s(b2, L"• 平均有效频率 %.0f MHz。", s.effAvg); adv.push_back(b2); }
+        if (s.powerAvg > 0) { wchar_t b2[200]; swprintf_s(b2, L"• 平均功耗 %.1f W。", s.powerAvg); adv.push_back(b2); }
+        if (s.hasFrame) { wchar_t b2[220]; swprintf_s(b2, L"• 帧时间 平均 %.2f ms / p99 %.2f / 最大 %.2f ms。", s.frameAvg, s.frameP99, s.frameMax); adv.push_back(b2); }
+        if (adv.empty()) adv.push_back(L"• 这份报告没有足够数据给出建议。");
+        int sy = bot.top + 40;
+        for (auto& a : adv) {
+            RECT tr{ bot.left + 16, sy, bot.right - 16, sy + 24 };
+            TextBox(dc, tr, a.c_str(), C_TEXT, g_fSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            sy += 26;
+            if (sy > bot.bottom - 16) break;
+        }
     }
 }
-
 // ---------------- analysis ----------------
 static void BuildSuggestions(std::vector<std::wstring>& out) {
     double now = NowSec();
@@ -622,7 +687,7 @@ static void BuildSuggestions(std::vector<std::wstring>& out) {
     if (!any) out.push_back(L"• 各项指标处于正常范围。");
 }
 
-static double g_resT0 = 0.0;   // result page animation start
+
 
 struct Advice { std::wstring text; COLORREF col; };
 
@@ -917,38 +982,113 @@ static void AlphaFill(HDC dc, const RECT& r, COLORREF col, BYTE alpha) {
 
 static double g_obT0 = 0.0;
 
-static void DrawOnboarding(HDC dc, const RECT& rc) {
-    double op = (NowSec() - g_obT0) / 0.35;
-    if (op < 0) op = 0; if (op > 1) op = 1;
-    double oe = 1.0 - pow(1.0 - op, 3);
-    AlphaFill(dc, rc, RGB(17, 19, 24), (BYTE)(120 * oe));
-    int cw = 820, ch = 470;
-    int oy = (int)((1.0 - oe) * 28);
-    RECT card{ rc.left + (rc.right - rc.left - cw) / 2, rc.top + (rc.bottom - rc.top - ch) / 2 + oy, 0, 0 };
-    card.right = card.left + cw; card.bottom = card.top + ch;
-    FillRound(dc, card, C_CARD, C_ACCENT, 18);
-    TextAt(dc, card.left + 40, card.top + 30, L"欢迎使用 PerfMonitor", C_TEXT, g_fTitle);
-    TextAt(dc, card.left + 40, card.top + 68, L"锐龙平台性能监视器 · 首次使用引导", C_MUTED, g_fSmall);
-    wchar_t upLine[200];
-    bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
-    swprintf_s(upLine, L"6.  uProf 引擎：%s —— 在「处理器」页可以查看路径或重新选择 AMDuProfPcm.exe。", upOk ? L"已检测到 ✓" : L"未找到 ✗");
-    const wchar_t* lines[6] = {
-        L"1.  先启动游戏，在顶部「目标」里选中它（不选也能用，只是没有帧时间曲线）。",
-        L"2.  「处理器」页可以勾选要显示的核心，默认全部显示。",
-        L"3.  顶部「间隔」选择轮询频率，然后点 Start 开始采集。",
-        L"4.  曲线在固定的 30 秒时间窗内滚动；点 Stop 结束并自动保存一份报告。",
-        L"5.  温度 / VID 电压取决于平台是否提供传感器，不可用时会明确标注。",
-        upLine,
-    };
-    int ty = card.top + 104;
-    for (int i = 0; i < 6; ++i) {
-        RECT tr{ card.left + 40, ty, card.right - 40, ty + 30 };
-        TextBox(dc, tr, lines[i], C_TEXT, g_fBody, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        ty += 44;
+void StartCollection(); void StopCollection();
+
+static int g_tourStep = 0;
+static RECT g_tourNext{}, g_tourPrev{}, g_tourSkip{};
+
+static const wchar_t* kTourTitles[6] = {
+    L"先选择想观察的应用",
+    L"决定采样的节奏",
+    L"打开页面就已经在采集",
+    L"三个页面，各管一件事",
+    L"选择处理器与核心",
+    L"报告就是这条记录的结果",
+};
+static const wchar_t* kTourDescs[6] = {
+    L"PerfMonitor 会跟随这个进程重新采样；下拉里可以随时换一个目标。",
+    L"默认每 544 毫秒采样一次，30 秒窗口连续滚动，不会几秒才跳一下。",
+    L"绿色状态表示正在自动采集；需要停一下时按 Stop，之后用 Start 继续。",
+    L"监控看实时曲线，处理器选择要观察的 CPU 和核心，报告把历史数据整理成结果与建议。",
+    L"左侧挑选处理器，右侧勾选真正想监控的核心；监控页的曲线与统计会同步更新。",
+    L"点开左侧任意一条历史报告，右侧会给出逐项指标、迷你曲线和结论与建议。",
+};
+
+static bool TourTargetRect(const RECT& rc, int step, RECT& out) {
+    RECT body{ SIDEBAR_W + 16, TOPBAR_H + 6, rc.right - 16, rc.bottom - 16 };
+    switch (step) {
+    case 0: out = g_selProcRect; return true;
+    case 1: out = g_selIntRect; return true;
+    case 2: out = RECT{ rc.right - 136, 12, rc.right - 24, 52 }; return true;
+    case 3: out = RECT{ 6, 86, SIDEBAR_W - 6, 92 + 3 * 50 }; return true;
+    case 4: out = RECT{ body.left, body.top, body.left + 560, body.top + 380 }; return true;
+    case 5: out = RECT{ body.left, body.top, body.left + 330, body.top + 380 }; return true;
     }
-    g_onboardBtn = RECT{ card.right - 240, card.bottom - 78, card.right - 40, card.bottom - 28 };
-    FillRound(dc, g_onboardBtn, C_ACCENT, C_ACCENT, 14);
-    TextBox(dc, g_onboardBtn, L"开始使用", RGB(238, 240, 251), g_fBody, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    return false;
+}
+
+static void DrawOnboarding(HDC dc, const RECT& rc) {
+    if (g_tourStep < 0) g_tourStep = 0;
+    if (g_tourStep > 5) g_tourStep = 5;
+    RECT tgt{}; TourTargetRect(rc, g_tourStep, tgt);
+    double op = (NowSec() - g_obT0) / 0.22; if (op > 1) op = 1; if (op < 0) op = 0;
+
+    RECT hole = tgt; InflateRect(&hole, 6, 6);
+    int sv = SaveDC(dc);
+    ExcludeClipRect(dc, hole.left, hole.top, hole.right, hole.bottom);
+    AlphaFill(dc, rc, RGB(17, 19, 24), (BYTE)(120 * op));
+    RestoreDC(dc, sv);
+
+    HPEN pen = CreatePen(PS_SOLID, 2, C_ACCENT);
+    HGDIOBJ op2 = SelectObject(dc, pen);
+    HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, hole.left, hole.top, hole.right, hole.bottom, 12, 12);
+    SelectObject(dc, ob); SelectObject(dc, op2); DeleteObject(pen);
+
+    int cw = 380, ch = 206;
+    int cx = tgt.left, cy = tgt.bottom + 12;
+    if (cx + cw > rc.right - 12) cx = rc.right - 12 - cw;
+    if (cx < 12) cx = 12;
+    if (cy + ch > rc.bottom - 12) cy = tgt.top - 12 - ch;
+    if (cy < 12) cy = 12;
+    RECT card{ cx, cy, cx + cw, cy + ch };
+    FillRound(dc, card, C_CARD, C_BORDER, 14);
+
+    wchar_t cnt[32]; swprintf_s(cnt, L"%d / 6", g_tourStep + 1);
+    TextAt(dc, card.left + 18, card.top + 12, cnt, C_ACCENT, g_fTiny);
+    g_tourSkip = RECT{ card.right - 80, card.top + 4, card.right - 12, card.top + 32 };
+    TextBox(dc, g_tourSkip, L"跳过", C_MUTED, g_fSmall, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+    TextAt(dc, card.left + 18, card.top + 36, kTourTitles[g_tourStep], C_TEXT, g_fH1);
+    RECT dr{ card.left + 18, card.top + 74, card.right - 18, card.top + 132 };
+    TextBox(dc, dr, kTourDescs[g_tourStep], C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
+
+    for (int i = 0; i < 6; ++i) {
+        RECT dt{ card.left + 18 + i * 22, card.bottom - 34, card.left + 18 + i * 22 + 16, card.bottom - 30 };
+        HBRUSH b = CreateSolidBrush(i == g_tourStep ? C_ACCENT : RGB(222, 224, 232));
+        FillRect(dc, &dt, b); DeleteObject(b);
+    }
+
+    g_tourPrev = RECT{ card.right - 262, card.bottom - 48, card.right - 180, card.bottom - 14 };
+    g_tourNext = RECT{ card.right - 172, card.bottom - 48, card.right - 16, card.bottom - 14 };
+    if (g_tourStep > 0) {
+        FillRound(dc, g_tourPrev, C_BG, C_BORDER, 10);
+        TextBox(dc, g_tourPrev, L"上一步", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    FillRound(dc, g_tourNext, C_ACCENT, C_ACCENT, 10);
+    TextBox(dc, g_tourNext, g_tourStep >= 5 ? L"开始使用" : L"下一步", RGB(255, 255, 255), g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+static void EnterTourStep(HWND hwnd) {
+    if (g_tourStep == 4) g_st.page = 1;
+    else if (g_tourStep == 5) { g_st.page = 2; LoadReports(); if (g_st.selReport < 0 && !g_st.reports.empty()) { g_st.selReport = 0; LoadReportDetail(0); } }
+    else g_st.page = 0;
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void EndTour(HWND hwnd) {
+    g_showOnboarding = false;
+    wchar_t appdata[MAX_PATH] = { 0 };
+    GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+    std::wstring dir = std::wstring(appdata) + L"\\PerfMonitor";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring flag = dir + L"\\onboarded.flag";
+    FILE* f = nullptr; if (_wfopen_s(&f, flag.c_str(), L"w") == 0 && f) fclose(f);
+    KillTimer(hwnd, 5);
+    g_st.page = 0;
+    g_resT0 = NowSec();
+    if (!g_st.running) StartCollection();
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 static void DrawProcessor(HDC dc, RECT body, double now) {
@@ -1015,21 +1155,15 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
 static void HandleClick(HWND hwnd, int x, int y) {
     POINT pt{ x, y };
     if (g_showOnboarding) {
-        if (PtInRect(&g_onboardBtn, pt)) {
-            g_showOnboarding = false;
-            wchar_t appdata[MAX_PATH] = { 0 };
-            GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
-            std::wstring dir = std::wstring(appdata) + L"\\PerfMonitor";
-            CreateDirectoryW(dir.c_str(), nullptr);
-            std::wstring flag = dir + L"\\onboarded.flag";
-            FILE* f = nullptr; if (_wfopen_s(&f, flag.c_str(), L"w") == 0 && f) fclose(f);
-            ShowWindow(g_btn, SW_SHOW);
-            KillTimer(hwnd, 5);
-            InvalidateRect(hwnd, nullptr, FALSE);
+        if (PtInRect(&g_tourSkip, pt)) { EndTour(hwnd); return; }
+        if (g_tourStep > 0 && PtInRect(&g_tourPrev, pt)) { --g_tourStep; EnterTourStep(hwnd); return; }
+        if (PtInRect(&g_tourNext, pt)) {
+            if (g_tourStep >= 5) EndTour(hwnd);
+            else { ++g_tourStep; EnterTourStep(hwnd); }
+            return;
         }
         return;
-    }
-    if (g_dropdown) {
+    }    if (g_dropdown) {
         for (size_t i = 0; i < g_dropRects.size(); ++i) {
             if (PtInRect(&g_dropRects[i], pt)) {
                 if (g_dropdown == 1) g_selInterval = (int)i;
@@ -1050,12 +1184,11 @@ static void HandleClick(HWND hwnd, int x, int y) {
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (PtInRect(&g_navRects[i], pt)) {
             if (g_st.page != i) {
                 g_st.page = i;
-                if (i == 2) { LoadReports(); if (g_st.selReport < 0 && !g_st.reports.empty()) { g_st.selReport = 0; LoadReportDetail(0); } }
-                if (i == 3) { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); }
+                if (i == 2) { LoadReports(); if (g_st.selReport < 0 && !g_st.reports.empty()) { g_st.selReport = 0; LoadReportDetail(0); } g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); }
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return;
@@ -1063,7 +1196,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
     }
     if (g_st.page == 2) {
         for (size_t i = 0; i < g_repRects.size(); ++i) {
-            if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
     } else if (g_st.page == 1) {
         if (PtInRect(&g_uprofBtn, pt)) {
@@ -1106,12 +1239,10 @@ void DrawAll(HDC dc, const RECT& rc, AppState& st) {
     case 0: DrawMonitor(dc, body, now); break;
     case 1: DrawProcessor(dc, body, now); break;
     case 2: DrawReports(dc, body, now); break;
-    case 3: DrawAnalysis(dc, body, now); break;
-    case 4: DrawStatus(dc, body, now); break;
     }
 
     // page title in top bar
-    const wchar_t* titles[5] = { L"监控", L"处理器", L"报告", L"结果", L"当前状态" };
+    const wchar_t* titles[3] = { L"监控", L"处理器", L"报告" };
     TextAt(dc, SIDEBAR_W + 16, 12, titles[st.page], C_TEXT, g_fTitle);
     if (!st.statusDetail.empty())
         TextAt(dc, SIDEBAR_W + 16, 42, st.statusDetail.c_str(), C_MUTED, g_fTiny);
@@ -1288,7 +1419,7 @@ void StartCollection() {
     for (auto& c : g_st.util) c.Clear();
     g_st.emptyRounds = 0;
 
-    int roundSec = std::max(3, (kEff[idx] * 4) / 1000);
+    int roundSec = std::max(1, (kEff[idx] * 2) / 1000);
     if (!g_st.collector.Start(kEff[idx], roundSec, pid)) {
         g_st.statusDetail = L"uProf 启动失败：请到「处理器」页确认引擎路径（详见 app.log）。";
         InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -1326,12 +1457,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         std::wstring flag = std::wstring(appdata) + L"\\PerfMonitor\\onboarded.flag";
         g_showOnboarding = (GetFileAttributesW(flag.c_str()) == INVALID_FILE_ATTRIBUTES);
         g_obT0 = NowSec();
-        if (g_showOnboarding) SetTimer(hwnd, 5, 30, nullptr);
+        if (g_showOnboarding) SetTimer(hwnd, 5, 30, nullptr); else SetTimer(hwnd, 6, 900, nullptr);
 
-        if (g_showOnboarding) ShowWindow(g_btn, SW_HIDE);
 
         g_st.status = L"Idle";
-        g_st.statusDetail = L"选择目标后点 Start。";
+        g_st.statusDetail = L"打开即自动采集，可随时 Stop / Start。";
         { wchar_t mp2[MAX_PATH] = { 0 }; GetModuleFileNameW(nullptr, mp2, MAX_PATH); bool na = false; for (const wchar_t* pp = mp2; *pp; ++pp) if (*pp >= 128) { na = true; break; } if (na) g_st.statusDetail = L"⚠ 程序在含中文的路径下：uProf 无法生成报告。请把整个文件夹移到纯英文路径（如 C:\\PerfMonitor）再运行。"; }
         SetTimer(hwnd, 2, 1000, nullptr);
         SetTimer(hwnd, 3, 500, nullptr);
@@ -1362,6 +1492,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_COMMAND: {
+        if (g_showOnboarding) return 0;
         if (LOWORD(wp) == 1001) { if (g_st.running) StopCollection(); else StartCollection(); }
         return 0;
     }
@@ -1375,6 +1506,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == 3) FrameTick();
         else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 5) { if (NowSec() - g_obT0 > 0.5) KillTimer(hwnd, 5); InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == 6) { KillTimer(hwnd, 6); if (!g_st.running) StartCollection(); }
         return 0;
     case WM_ERASEBKGND:
         return 1;
