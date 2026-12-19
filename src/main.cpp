@@ -1145,7 +1145,7 @@ static void RefreshPoll() {
         g_st.emptyRounds = 0;
         g_st.status = L"NO DATA";
         const std::wstring& why = g_st.collector.LastError();
-        g_st.statusDetail = L"uProf 未产出数据：请确认已安装 AMD uProf，且未被其它监控软件占用（详见 app.log）。";
+        g_st.statusDetail = L"uProf 未产出数据：配置路径不可读或 PMU 被占用（详见 app.log）。";
     }
     if (g_st.running && g_st.collector.TargetExited()) {
         extern void StopCollection();
@@ -1417,6 +1417,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     g_sideBrush = CreateSolidBrush(C_SIDE);
 
     g_st.sys.Init();
+    {
+        wchar_t b1[300] = {0}; DWORD r1 = GetEnvironmentVariableW(L"LOCALAPPDATA", b1, 300); DWORD e1 = GetLastError();
+        wchar_t b2[300] = {0}; DWORD r2 = GetEnvironmentVariableW(L"TEMP", b2, 300);
+        wchar_t mp[MAX_PATH] = {0}; GetModuleFileNameW(nullptr, mp, MAX_PATH);
+        std::wstring d = mp; size_t sl = d.find_last_of(L'\\'); if (sl != std::wstring::npos) d = d.substr(0, sl);
+        std::wstring lp = d + L"\\diag.txt";
+        FILE* df = nullptr;
+        if (_wfopen_s(&df, lp.c_str(), L"w, ccs=UTF-8") == 0 && df) {
+            fwprintf(df, L"LOCALAPPDATA ret=%lu err=%lu val=[%s]\n", r1, e1, b1);
+            fwprintf(df, L"TEMP ret=%lu val=[%s]\n", r2, b2);
+            fwprintf(df, L"exe=[%s]\n", mp);
+            { std::wstring wd = std::wstring(b1) + L"\\PerfMonitor"; std::wstring pf = wd + L"\\w2.tmp"; FILE* ff = nullptr; errno_t er = _wfopen_s(&ff, pf.c_str(), L"wb"); if (ff) fclose(ff); fwprintf(df, L"probe fopen err=%d\n", (int)er); DeleteFileW(pf.c_str()); }
+            { DWORD at = GetFileAttributesW((std::wstring(b1) + L"\\PerfMonitor").c_str()); fwprintf(df, L"dir attr=%lu invalid=%lu\n", at, (DWORD)INVALID_FILE_ATTRIBUTES); }
+            fclose(df);
+        }
+    }
 
     {
         wchar_t ad[MAX_PATH] = { 0 };

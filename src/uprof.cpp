@@ -86,6 +86,38 @@ static std::wstring WorkRoot() {
         if (DirWritable(c)) { cached = c; break; }
     }
     if (cached.empty()) cached = cand.back();
+
+    // uProf cannot open non-ASCII paths: expose the work root through an ASCII junction under %TEMP%.
+    {
+        bool ascii = true;
+        for (wchar_t ch : cached) if (ch >= 128) { ascii = false; break; }
+        std::wstring diag = L"C:/Users/Li_Xu/AppData/Local/Temp/alias_diag.txt";
+        FILE* df = nullptr;
+        if (_wfopen_s(&df, diag.c_str(), L"w") == 0 && df) { fwprintf(df, L"enter ascii=%d cached=[%s]\n", (int)ascii, cached.c_str()); fclose(df); }
+        if (!ascii) {
+            wchar_t tmp[MAX_PATH] = { 0 };
+            DWORD r = GetEnvironmentVariableW(L"TEMP", tmp, MAX_PATH);
+            if (_wfopen_s(&df, diag.c_str(), L"a") == 0 && df) { fwprintf(df, L"TEMP ret=%lu val=[%s]\n", r, tmp); fclose(df); }
+            if (r && tmp[0]) {
+                std::wstring alias = std::wstring(tmp) + L"\\PerfMonitorWork";
+                if (GetFileAttributesW(alias.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                    wchar_t sysd[MAX_PATH] = { 0 };
+                    GetSystemDirectoryW(sysd, MAX_PATH);
+                    std::wstring cmd = std::wstring(sysd) + L"\\cmd.exe /c mklink /J \"" + alias + L"\" \"" + cached + L"\"";
+                    STARTUPINFOW si{ sizeof(si) };
+                    si.dwFlags = STARTF_USESHOWWINDOW;
+                    si.wShowWindow = SW_HIDE;
+                    PROCESS_INFORMATION pi{};
+                    std::wstring mut(cmd);
+                    BOOL ok = CreateProcessW(nullptr, mut.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, WorkRoot().c_str(), &si, &pi);
+                    DWORD le = GetLastError();
+                    if (ok) { WaitForSingleObject(pi.hProcess, 3000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+                    if (_wfopen_s(&df, diag.c_str(), L"a") == 0 && df) { fwprintf(df, L"CreateProcess=%d err=%lu aliasExists=%d\n", (int)ok, le, (int)(GetFileAttributesW(alias.c_str()) != INVALID_FILE_ATTRIBUTES)); fclose(df); }
+                }
+                if (GetFileAttributesW(alias.c_str()) != INVALID_FILE_ATTRIBUTES) cached = alias;
+            }
+        }
+    }
     return cached;
 }
 static std::wstring WorkFile(const wchar_t* name) {
@@ -413,6 +445,10 @@ bool UProfCollector::LaunchRound() {
     wchar_t name[200];
     swprintf_s(name, L"%s\\round_%u", outputDir_.c_str(), ++roundCounter_);
     std::wstring dir = name;
+    // uProf mangles non-ASCII absolute paths, so hand it RELATIVE ASCII names and
+    // set its working directory to the (possibly non-ASCII) work root instead.
+    std::wstring rel = L"round_" + std::to_wstring(roundCounter_);
+    const wchar_t* confName = wcsrchr(conf.c_str(), L'\\'); confName = confName ? confName + 1 : conf.c_str();
 
     // -A core yields the per-core blocks; -c must NOT be combined with -p
     // (uProf rejects "--pid with -c"), and -A core alone already reports every
@@ -423,11 +459,11 @@ bool UProfCollector::LaunchRound() {
     if (targetPid_ > 0) {
         swprintf_s(cmd,
             L"\"%s\" -i \"%s\" -A core -d %d -I %d -r -p %d -O \"%s\"",
-            g_uprofExe.c_str(), conf.c_str(), roundSec_, intervalMs_, targetPid_, dir.c_str());
+            g_uprofExe.c_str(), confName, roundSec_, intervalMs_, targetPid_, rel.c_str());
     } else {
         swprintf_s(cmd,
             L"\"%s\" -i \"%s\" -A core -d %d -I %d -r -O \"%s\"",
-            g_uprofExe.c_str(), conf.c_str(), roundSec_, intervalMs_, dir.c_str());
+            g_uprofExe.c_str(), confName, roundSec_, intervalMs_, rel.c_str());
     }
 
     // uProf explains failures only on stderr; keep it so the UI can report the
@@ -452,7 +488,7 @@ bool UProfCollector::LaunchRound() {
     PROCESS_INFORMATION pi{};
     std::wstring mut(cmd);
     BOOL ok = CreateProcessW(nullptr, mut.data(), nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+                             CREATE_NO_WINDOW, nullptr, WorkRoot().c_str(), &si, &pi);
     if (hLog != INVALID_HANDLE_VALUE && hLog) CloseHandle(hLog);
     if (!ok) {
         error_ = L"Cannot launch AMDuProfPcm.exe (err " +
