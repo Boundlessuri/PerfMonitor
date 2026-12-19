@@ -1707,6 +1707,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             }
             g_st.statusDetail = L"已导出 CSV：" + outp; InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (PtInRect(&g_repDelBtn, pt) && g_st.detail.loaded) {
+            if (MessageBoxW(hwnd, (L"确定删除报告 " + g_st.detail.s.name + L" 吗？此操作不可恢复。").c_str(), L"删除报告", MB_YESNO | MB_ICONWARNING) != IDYES) return;
             std::wstring fpath = g_st.detail.s.file; if (GetFileAttributesW(fpath.c_str()) == INVALID_FILE_ATTRIBUTES) fpath = ReportDir() + L"\\" + g_st.detail.s.file;
             DeleteFileW(fpath.c_str()); LoadReports(); g_st.selReport = 0; g_repDetail = -1; g_repCoreSel = -1; if (!g_st.reports.empty()) LoadReportDetail(0); g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
         for (size_t i = 0; i < g_repRects.size(); ++i) {
