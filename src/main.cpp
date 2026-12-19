@@ -915,10 +915,16 @@ static void AlphaFill(HDC dc, const RECT& r, COLORREF col, BYTE alpha) {
     DeleteDC(m);
 }
 
+static double g_obT0 = 0.0;
+
 static void DrawOnboarding(HDC dc, const RECT& rc) {
-    AlphaFill(dc, rc, RGB(6, 7, 10), 190);
+    double op = (NowSec() - g_obT0) / 0.35;
+    if (op < 0) op = 0; if (op > 1) op = 1;
+    double oe = 1.0 - pow(1.0 - op, 3);
+    AlphaFill(dc, rc, RGB(6, 7, 10), (BYTE)(190 * oe));
     int cw = 820, ch = 470;
-    RECT card{ rc.left + (rc.right - rc.left - cw) / 2, rc.top + (rc.bottom - rc.top - ch) / 2, 0, 0 };
+    int oy = (int)((1.0 - oe) * 28);
+    RECT card{ rc.left + (rc.right - rc.left - cw) / 2, rc.top + (rc.bottom - rc.top - ch) / 2 + oy, 0, 0 };
     card.right = card.left + cw; card.bottom = card.top + ch;
     FillRound(dc, card, C_CARD, C_ACCENT, 18);
     TextAt(dc, card.left + 40, card.top + 30, L"欢迎使用 PerfMonitor", C_TEXT, g_fTitle);
@@ -1018,6 +1024,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             std::wstring flag = dir + L"\\onboarded.flag";
             FILE* f = nullptr; if (_wfopen_s(&f, flag.c_str(), L"w") == 0 && f) fclose(f);
             ShowWindow(g_btn, SW_SHOW);
+            KillTimer(hwnd, 5);
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return;
@@ -1292,6 +1299,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
         std::wstring flag = std::wstring(appdata) + L"\\PerfMonitor\\onboarded.flag";
         g_showOnboarding = (GetFileAttributesW(flag.c_str()) == INVALID_FILE_ATTRIBUTES);
+        g_obT0 = NowSec();
+        if (g_showOnboarding) SetTimer(hwnd, 5, 30, nullptr);
 
         if (g_showOnboarding) ShowWindow(g_btn, SW_HIDE);
 
@@ -1338,6 +1347,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == 2) { SysTick(); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 3) FrameTick();
         else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == 5) { if (NowSec() - g_obT0 > 0.5) KillTimer(hwnd, 5); InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     case WM_ERASEBKGND:
         return 1;
