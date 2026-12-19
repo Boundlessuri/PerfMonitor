@@ -104,6 +104,18 @@ static ULONG AmdSmnRead(ULONG addr) {
     return AmdEcRead(0, 0, 0x64);
 }
 
+static bool AmdVid(double& out) {
+    if (!AmdSmnOpen()) return false;
+    ULONG tfn = AmdSmnRead(0x0005A008u);
+    ULONG core = AmdSmnRead(0x0005A010u);
+    if (core == 0 || core == 0xFFFFFFFF) return false;
+    if ((tfn & 1u) != 0) return false;
+    unsigned code = (core >> 16) & 0xFFu;
+    double v = 1.550 - 0.00625 * (double)code;
+    if (v >= 0.5 && v <= 1.55) { out = v; return true; }
+    return false;
+}
+
 static bool AmdCpuTemp(double& out) {
     if (!AmdSmnOpen()) return false;
     ULONG v = AmdSmnRead(0x00059800u);
@@ -171,6 +183,7 @@ bool SysMon::Sample(SysMetrics& out) {
     }
 
     if (!out.hasTemp) { double t; if (AmdCpuTemp(t)) { out.tempC = t; out.hasTemp = true; } }
+    if (!out.hasVid) { double v; if (AmdVid(v)) { out.vidV = v; out.hasVid = true; } }
     out.effMHz = out.baseMHz * (out.perfPct / 100.0);
     return true;
 }
