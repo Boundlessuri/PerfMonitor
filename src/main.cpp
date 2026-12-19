@@ -413,15 +413,20 @@ static void DrawMonitor(HDC dc, RECT body, double now) {
         DrawChartCard(dc, rectOf(9), L"分支预测失误 (‰ 每千条指令)", val, sub, g_st.brMiss, now, C_ORANGE, 0, true, 1, L"");
     }
     if (g_cardPanel) {
-        RECT pn{ body.right - 320, body.top + 8, body.right - 8, body.top + 8 + 40 + 10 * 30 + 10 };
-        FillRound(dc, pn, C_CARD, C_BORDER, 12);
-        TextAt(dc, pn.left + 14, pn.top + 10, L"选择显示的监控指标（点击勾选/取消）", C_TEXT, g_fBody);
+        int pw = 388;
+        RECT pn{ body.right - pw - 8, body.top + 8, body.right - 8, body.top + 8 + 84 + 5 * 40 };
+        FillRound(dc, pn, C_CARD, C_BORDER, 14);
+        TextAt(dc, pn.left + 18, pn.top + 14, L"监控指标", C_TEXT, g_fH1);
+        TextAt(dc, pn.left + 18, pn.top + 42, L"点击勾选要显示在监控页的卡片", C_MUTED, g_fTiny);
+        int cw2 = (pw - 36 - 8) / 2, chh = 32, gyy = 8;
         for (int i = 0; i < 10; ++i) {
-            RECT r{ pn.left + 8, pn.top + 40 + i * 30, pn.right - 8, pn.top + 40 + i * 30 + 28 };
+            int cx = i % 2, cy = i / 2;
+            RECT r{ pn.left + 18 + cx * (cw2 + gyy), pn.top + 70 + cy * (chh + gyy), pn.left + 18 + cx * (cw2 + gyy) + cw2, pn.top + 70 + cy * (chh + gyy) + chh };
             g_cardRows[i] = r;
-            if (g_cardOn[i]) FillRound(dc, r, C_SELBG, C_SELBG, 6);
-            wchar_t lbl[80]; swprintf_s(lbl, L"%s %s", g_cardOn[i] ? L"[x]" : L"[  ]", kCardNames[i]);
-            TextAt(dc, r.left + 10, r.top + 5, lbl, g_cardOn[i] ? C_TEXT : C_MUTED, g_fSmall);
+            if (g_cardOn[i]) FillRound(dc, r, C_SELBG, C_ACCENT, 8);
+            else FillRound(dc, r, C_BG, C_BORDER, 8);
+            wchar_t lbl[80]; swprintf_s(lbl, L"%s %s", g_cardOn[i] ? L"●" : L"○", kCardNames[i]);
+            TextBox(dc, r, lbl, g_cardOn[i] ? C_TEXT : C_MUTED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
 }
@@ -713,7 +718,7 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
         for (size_t i = 0; i < nn; ++i) { float sum = 0; int cnt = 0; for (auto& cs : d.coreSeries) if (i < cs.size()) { sum += cs[i]; ++cnt; } s_coreAvg[i] = cnt ? sum / cnt : 0.0f; }
         name = L"分核占用（各核心平均）"; ser = &s_coreAvg; dec = 1; col = C_CYAN; unit = L" %"; break;
     }
-    case 8: name = L"内存占用"; ser = &d.memSeries; dec = 1; col = C_PURPLE; unit = L" %"; break;
+    case 8: name = L"内存使用率"; ser = &d.memSeries; dec = 1; col = C_PURPLE; unit = L" %"; break;
     default: name = L"该指标暂无数据"; break;
     }
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
@@ -836,29 +841,23 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
 
     std::wstring ex, ad;
     switch (idx) {
-    case 0: ex = L"IPC 是每个时钟周期退休的指令数，越高说明 CPU 流水线干得越满。"; ad = L"长期低于 1 通常是访存或分支预测瓶颈：先看 L3 缺失率，再考虑内存频率/时序。"; break;
-    case 1: ex = L"L3 缺失率表示最后一次缓存查询落空、必须去内存取数据的比例。"; ad = L"持续高于 25% 多半是内存瓶颈：BIOS 里打开 XMP/EXPO、提高内存频率、收紧时序。"; break;
-    case 2: ex = L"帧时间越低越流畅；1% Low 反映最差那 1% 的帧，卡顿点是超过 max(1.35×平均, 12ms) 的帧。"; ad = L"卡顿点多时，先关闭后台叠加层/录屏/浏览器标签，再检查电源计划与显卡驱动。"; break;
-    case 3: ex = L"有效频率 = 基准频率 × PDH % Processor Performance；加速（turbo）时会高于基准，这是正常的。"; ad = L"若长期低于基准，多半撞到功耗/温度墙或开了节能降频。"; break;
-    case 4: ex = L"功耗是 CPU 封装（Package）的实时功率。"; ad = L"贴近功耗墙时频率会回落；可检查 BIOS 的 PBO / PPT 设置与散热。"; break;
-    case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"持续高于 85°C 会触发降频：检查散热器安装、硅脂与风扇曲线。"; break;
-    case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"电压越高功耗温度越大；可在 BIOS 里小幅降压换取温度余量（需自行测试稳定）。"; break;
-    case 7: ex = L"分核占用是各核心的忙碌百分比（这里展示各核心的平均值）。"; ad = L"若个别核心接近 100%、其它核心空闲，说明是单线程瓶颈，游戏帧率被主线程限制。"; break;
-    case 8: ex = L"内存占用是系统物理内存的使用比例。"; ad = L"接近占满时系统会频繁换页到硬盘，造成卡顿：关掉多余后台程序或加内存。"; break;
+    case 0: ex = L"IPC 是每个时钟周期退休的指令数，越高说明 CPU 流水线干得越满。"; ad = L"IPC 持续低于 1 通常对应访存或分支预测受限；可结合 L3 缺失率与分支预测失误率进一步判断。"; break;
+    case 1: ex = L"L3 缺失率表示最后一次缓存查询落空、必须去内存取数据的比例。"; ad = L"L3 缺失率持续高于 25% 通常对应内存子系统受限；可通过开启 XMP/EXPO、提高内存频率或收紧时序改善。"; break;
+    case 2: ex = L"帧时间越低越流畅；1% Low 反映最差那 1% 的帧，卡顿点是超过 max(1.35×平均, 12ms) 的帧。"; ad = L"卡顿点较多时，可依次排查后台叠加层、录屏、浏览器标签、电源计划与显卡驱动。"; break;
+    case 3: ex = L"有效频率 = 基准频率 × PDH % Processor Performance；加速（turbo）时会高于基准，这是正常的。"; ad = L"有效频率长期低于基准频率，通常来自功耗或温度限制、或节能降频策略。"; break;
+    case 4: ex = L"功耗是 CPU 封装（Package）的实时功率。"; ad = L"接近功耗墙时频率会回落；可在 BIOS 中检查 PBO / PPT 设置与散热条件。"; break;
+    case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"温度持续高于 85 °C 会触发降频；应检查散热器安装、硅脂与风扇曲线。"; break;
+    case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"电压越高，功耗与温度越高；在 BIOS 中降压可换取温度余量，需自行验证稳定性。"; break;
+    case 7: ex = L"分核占用是各核心的忙碌百分比（这里展示各核心的平均值）。"; ad = L"个别核心接近 100% 而其余核心空闲，属于单线程瓶颈，帧率受主线程限制。"; break;
+    case 8: ex = L"内存占用是系统物理内存的使用比例。"; ad = L"内存占用接近上限时系统会频繁换页到磁盘，导致卡顿；可关闭后台程序或增加内存。"; break;
     default: ex = L"这份报告没有该指标的序列。"; ad = L"重新录制一份报告即可看到。"; break;
     }
     int by = ch.bottom + 12;
-    int bw = (rp.right - rp.left - 36 - 12) / 2;
-    RECT b1{ rp.left + 18, by, rp.left + 18 + bw, rp.bottom - 12 };
-    RECT b2{ b1.right + 12, by, rp.right - 18, rp.bottom - 12 };
+    RECT b1{ rp.left + 18, by, rp.right - 18, rp.bottom - 12 };
     FillRound(dc, b1, C_BG, C_BORDER, 12);
-    TextAt(dc, b1.left + 14, b1.top + 10, L"通俗解读", C_TEXT, g_fBody);
-    RECT t1{ b1.left + 14, b1.top + 36, b1.right - 14, b1.bottom - 8 };
-    TextBox(dc, t1, ex.c_str(), C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
-    FillRound(dc, b2, C_BG, C_BORDER, 12);
-    TextAt(dc, b2.left + 14, b2.top + 10, L"调优建议", C_TEXT, g_fBody);
-    RECT t2{ b2.left + 14, b2.top + 36, b2.right - 14, b2.bottom - 8 };
-    TextBox(dc, t2, ad.c_str(), C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
+    TextAt(dc, b1.left + 16, b1.top + 10, L"说明", C_TEXT, g_fBody);
+    RECT t1{ b1.left + 16, b1.top + 36, b1.right - 16, b1.bottom - 8 };
+    TextBox(dc, t1, ad.c_str(), C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
 }
 
 static void DrawReports(HDC dc, RECT body, double now) {
@@ -940,7 +939,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         { L"温度", &d.tempSeries, 1, C_RED, L" °C" },
         { L"VID 电压", &d.vidSeries, 3, C_YELLOW, L" V" },
         { L"分核占用", nullptr, 1, C_CYAN, L" %" },
-        { L"内存占用", nullptr, 1, C_MUTED, L" %" },
+        { L"内存使用率", nullptr, 1, C_MUTED, L" %" },
     };
     std::vector<float> coreAvg;
     if (!d.coreSeries.empty()) {
@@ -1657,8 +1656,9 @@ void DrawAll(HDC dc, const RECT& rc, AppState& st) {
     // page title in top bar
     const wchar_t* titles[3] = { L"监控", L"处理器", L"报告" };
     TextAt(dc, SIDEBAR_W + 16, 12, titles[st.page], C_TEXT, g_fTitle);
-    if (st.page == 0) { if (!st.statusDetail.empty()) TextAt(dc, SIDEBAR_W + 16, 42, st.statusDetail.c_str(), C_MUTED, g_fTiny); }
-    else { const wchar_t* subT[3] = { L"", L"先选处理器，再决定观察哪些核心", L"历史采集整理成报告，点开任意一项看详情" }; TextAt(dc, SIDEBAR_W + 16, 42, subT[st.page], C_MUTED, g_fTiny); }
+    { RECT sr{ SIDEBAR_W + 16, 46, rc.right - 860, 64 };
+      const wchar_t* stxt = (st.page == 0) ? st.statusDetail.c_str() : (st.page == 1 ? L"先选处理器，再决定观察哪些核心" : L"历史采集整理成报告，点开任意一项看详情");
+      if (stxt && *stxt) TextBox(dc, sr, stxt, C_MUTED, g_fTiny, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX); }
 
     DrawTopControls(dc, rc);
     if (g_showOnboarding) DrawOnboarding(dc, rc);
@@ -2020,7 +2020,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     wc.hbrBackground = g_bgBrush;
     RegisterClassW(&wc);
 
-    g_hwnd = CreateWindowW(L"PerfMonWnd", L"CPU Performance Monitor", WS_OVERLAPPEDWINDOW,
+    g_hwnd = CreateWindowW(L"PerfMonWnd", L"CPU Performance Monitor", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1360, 860, nullptr, nullptr, hInst, nullptr);
     if (!g_hwnd) {
         wchar_t msg[160]; swprintf_s(msg, L"Could not create the main window (error %lu).", GetLastError());
