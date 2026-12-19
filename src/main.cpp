@@ -15,20 +15,20 @@
 #pragma comment(lib, "comctl32.lib")
 
 // ---------------- theme ----------------
-static const COLORREF C_BG     = RGB(9, 11, 15);
-static const COLORREF C_SIDE   = RGB(12, 14, 19);
-static const COLORREF C_CARD   = RGB(19, 23, 30);
-static const COLORREF C_BORDER = RGB(38, 45, 56);
-static const COLORREF C_TEXT   = RGB(230, 237, 243);
-static const COLORREF C_MUTED  = RGB(139, 148, 158);
-static const COLORREF C_ACCENT = RGB(237, 28, 36);
-static const COLORREF C_GREEN  = RGB(63, 185, 80);
-static const COLORREF C_ORANGE = RGB(210, 153, 34);
-static const COLORREF C_RED    = RGB(248, 81, 73);
-static const COLORREF C_PURPLE = RGB(188, 140, 255);
-static const COLORREF C_CYAN   = RGB(86, 182, 194);
-static const COLORREF C_YELLOW = RGB(227, 179, 65);
-static const COLORREF C_SELBG  = RGB(52, 20, 24);
+static const COLORREF C_BG     = RGB(10, 11, 28);
+static const COLORREF C_SIDE   = RGB(14, 16, 38);
+static const COLORREF C_CARD   = RGB(22, 24, 50);
+static const COLORREF C_BORDER = RGB(44, 48, 84);
+static const COLORREF C_TEXT   = RGB(245, 243, 255);
+static const COLORREF C_MUTED  = RGB(138, 135, 175);
+static const COLORREF C_ACCENT = RGB(255, 179, 138);
+static const COLORREF C_GREEN  = RGB(141, 227, 193);
+static const COLORREF C_ORANGE = RGB(247, 201, 126);
+static const COLORREF C_RED    = RGB(255, 159, 176);
+static const COLORREF C_PURPLE = RGB(184, 167, 255);
+static const COLORREF C_CYAN   = RGB(139, 216, 230);
+static const COLORREF C_YELLOW = RGB(247, 227, 161);
+static const COLORREF C_SELBG  = RGB(42, 27, 48);
 
 static const double kWin = 30.0;          // seconds of time axis
 static const int kEff[] = { 272, 544, 816, 1088, 2176 };
@@ -129,7 +129,7 @@ static void DrawChart(HDC dc, RECT r, const Curve& c, double now, COLORREF col,
     if (yMax <= 0) yMax = 1;
 
     // horizontal grid + labels
-    HPEN grid = CreatePen(PS_SOLID, 1, RGB(33, 38, 45));
+    HPEN grid = CreatePen(PS_SOLID, 1, RGB(30, 34, 62));
     HGDIOBJ op = SelectObject(dc, grid);
     for (int i = 0; i <= 3; ++i) {
         int y = plot.bottom - (int)((plot.bottom - plot.top) * i / 3.0);
@@ -218,7 +218,7 @@ static void DrawCoreCard(HDC dc, RECT r, double now) {
     static const COLORREF pal[] = { RGB(88,166,255), RGB(63,185,80), RGB(210,153,34), RGB(188,140,255), RGB(86,182,194), RGB(248,81,73), RGB(255,200,100), RGB(180,200,120) };
 
     RECT plot{ chart.left + 44, chart.top + 4, chart.right - 6, chart.bottom - 16 };
-    HPEN grid = CreatePen(PS_SOLID, 1, RGB(33, 38, 45));
+    HPEN grid = CreatePen(PS_SOLID, 1, RGB(30, 34, 62));
     HGDIOBJ op = SelectObject(dc, grid);
     for (int i = 0; i <= 3; ++i) {
         int y = plot.bottom - (int)((plot.bottom - plot.top) * i / 3.0);
@@ -274,7 +274,7 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
     TextAt(dc, 18, 18, L"PerfMonitor", C_TEXT, g_fTitle);
     TextAt(dc, 18, 42, L"CPU 性能监视器", C_MUTED, g_fTiny);
 
-    const wchar_t* names[5] = { L"监控", L"处理器", L"报告", L"分析", L"当前状态" };
+    const wchar_t* names[5] = { L"监控", L"处理器", L"报告", L"结果", L"当前状态" };
     int y = 92;
     for (int i = 0; i < 5; ++i) {
         RECT r{ 10, y, SIDEBAR_W - 10, y + 42 };
@@ -292,7 +292,7 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
 
     // bottom: running state
     int by = rc.bottom - 60;
-    HBRUSH stb = CreateSolidBrush(g_st.running ? C_GREEN : RGB(70, 77, 88));
+    HBRUSH stb = CreateSolidBrush(g_st.running ? C_GREEN : RGB(90, 92, 130));
     RECT dot{ 20, by + 4, 28, by + 12 };
     HGDIOBJ ob = SelectObject(dc, stb); HGDIOBJ onp = SelectObject(dc, GetStockObject(NULL_PEN));
     Ellipse(dc, dot.left, dot.top, dot.right, dot.bottom);
@@ -622,56 +622,170 @@ static void BuildSuggestions(std::vector<std::wstring>& out) {
     if (!any) out.push_back(L"• 各项指标处于正常范围。");
 }
 
-static void DrawAnalysis(HDC dc, RECT body, double now) {
-    RECT top{ body.left, body.top, body.right, body.top + (int)((body.bottom - body.top) * 0.55) };
-    FillRound(dc, top, C_CARD, C_BORDER, 10);
-    TextAt(dc, top.left + 16, top.top + 12, L"统计一览", C_TEXT, g_fBody);
+static double g_resT0 = 0.0;   // result page animation start
 
-    const wchar_t* cols[] = { L"指标", L"样本", L"平均", L"P50", L"P95", L"P99", L"最大" };
-    int colX[7] = { top.left + 20, top.left + 190, top.left + 260, top.left + 360, top.left + 440, top.left + 520, top.left + 600 };
-    int hy = top.top + 44;
-    for (int i = 0; i < 7; ++i) TextAt(dc, colX[i], hy, cols[i], C_MUTED, g_fTiny);
+struct Advice { std::wstring text; COLORREF col; };
 
-    struct M { const wchar_t* n; const Curve* c; int dec; };
-    M ms[] = {
-        { L"IPC", &g_st.ipc, 3 },
-        { L"L3 缺失率 (%)", &g_st.l3Pct, 2 },
-        { L"L3 缺失延迟 (cyc)", &g_st.l3Lat, 1 },
-        { L"有效频率 (MHz)", &g_st.effFreq, 0 },
-        { L"功耗 (W)", &g_st.power, 1 },
-        { L"帧时间 (ms)", &g_st.frame, 2 },
-        { L"温度 (°C)", &g_st.temp, 1 },
-        { L"VID (V)", &g_st.vid, 3 },
-    };
-    int ry = hy + 22;
-    for (auto& m : ms) {
-        Stats s = CalcStats(*m.c, now, 1e9);
-        TextAt(dc, colX[0], ry, m.n, C_TEXT, g_fSmall);
-        wchar_t b[32];
-        swprintf_s(b, L"%d", s.n); TextAt(dc, colX[1], ry, b, C_MUTED, g_fSmall);
-        if (s.n) {
-            swprintf_s(b, L"%.*f", m.dec, s.avg); TextAt(dc, colX[2], ry, b, C_TEXT, g_fSmall);
-            swprintf_s(b, L"%.*f", m.dec, s.p50); TextAt(dc, colX[3], ry, b, C_TEXT, g_fSmall);
-            swprintf_s(b, L"%.*f", m.dec, s.p95); TextAt(dc, colX[4], ry, b, C_TEXT, g_fSmall);
-            swprintf_s(b, L"%.*f", m.dec, s.p99); TextAt(dc, colX[5], ry, b, C_TEXT, g_fSmall);
-            swprintf_s(b, L"%.*f", m.dec, s.mx); TextAt(dc, colX[6], ry, b, C_TEXT, g_fSmall);
-        } else {
-            TextAt(dc, colX[2], ry, L"—", C_MUTED, g_fSmall);
+static void BuildAdvice(std::vector<Advice>& out) {
+    double now = NowSec();
+    if (g_st.ipc.p.size() < 2) { out.push_back({ L"开始采集后，这里会按性能瓶颈给出建议。", C_MUTED }); return; }
+    Stats ipc = CalcStats(g_st.ipc, now, 1e9);
+    Stats l3 = CalcStats(g_st.l3Pct, now, 1e9);
+    Stats fr = CalcStats(g_st.frame, now, 1e9);
+    Stats ef = CalcStats(g_st.effFreq, now, 1e9);
+    Stats pw = CalcStats(g_st.power, now, 1e9);
+    Stats vd = CalcStats(g_st.vid, now, 1e9);
+    Stats tp = CalcStats(g_st.temp, now, 1e9);
+    double peakUtil = 0;
+    for (auto& c : g_st.util) for (auto& pt : c.p) if (pt.v > peakUtil) peakUtil = pt.v;
+    double effVar = ef.n ? (ef.p99 - ef.avg) / (ef.avg > 1 ? ef.avg : 1) : 0;
+    bool vidOk = vd.n > 0;
+    bool tempOk = tp.n > 0;
+
+    // 超主频：几个核心负载集中 + 有效频率稳定（且 VID < 1.36 时更有底气）
+    if (peakUtil >= 80.0 && effVar < 0.05) {
+        wchar_t b[300];
+        if (vidOk && vd.avg < 1.36)
+            swprintf_s(b, L"超主频：核心占用 %.0f%% 且有效频率稳定在 %.0f MHz（波动 %.1f%%），VID %.3f V < 1.36 V —— 电压余量充足，可尝试提高主频/倍频。", peakUtil, ef.avg, effVar * 100, vd.avg);
+        else if (vidOk)
+            swprintf_s(b, L"超主频：核心占用 %.0f%%、频率稳定，但 VID %.3f V 已到 1.36 V 附近，超频前先看「降电压」。", peakUtil, vd.avg);
+        else
+            swprintf_s(b, L"超主频：核心占用 %.0f%% 且有效频率稳定在 %.0f MHz（波动 %.1f%%）—— 有超主频空间；本机 VID 不可用，注意电压余量。", peakUtil, ef.avg, effVar * 100);
+        out.push_back({ b, C_GREEN });
+    }
+    // 超内存：L3 缺失率偏高
+    if (l3.n && l3.avg >= 25.0) {
+        wchar_t b[260];
+        swprintf_s(b, L"超内存：L3 缺失率平均 %.1f%% 偏高 —— 提升内存频率或收紧时序可减少缺失（IPC %.3f）。", l3.avg, ipc.avg);
+        out.push_back({ b, C_ORANGE });
+    }
+    // 加内存：内存占用 > 90%
+    if (!g_st.memPct.Empty()) {
+        double mp = g_st.memPct.Last();
+        if (mp >= 90.0) {
+            wchar_t b[220];
+            swprintf_s(b, L"加内存：内存占用 %.0f%% 已超过 90%% —— 建议加内存条或关闭占用大的程序。", mp);
+            out.push_back({ b, C_RED });
         }
-        ry += 24;
+    }
+    // 降电压：VID >= 1.36
+    if (vidOk && vd.avg >= 1.36) {
+        wchar_t b[260];
+        swprintf_s(b, L"降电压：VID 平均 %.3f V ≥ 1.36 V —— 可尝试降压以降低温度与功耗。", vd.avg);
+        out.push_back({ b, C_ORANGE });
+    }
+    // 其它
+    if (fr.n > 10 && fr.p99 > fr.avg * 2.0) {
+        wchar_t b[220];
+        swprintf_s(b, L"帧时间抖动：p99 %.2f ms 超过均值 %.2f ms 的 2 倍 —— 检查卡顿尖峰。", fr.p99, fr.avg);
+        out.push_back({ b, C_ORANGE });
+    }
+    if (pw.n && pw.mx >= 60.0) {
+        wchar_t b[200];
+        swprintf_s(b, L"功耗：峰值 %.1f W —— 接近功耗墙时频率会被限制。", pw.mx);
+        out.push_back({ b, C_PURPLE });
+    }
+    if (!tempOk) out.push_back({ L"温度不可用：本机没有向用户态暴露温度传感器，无法评估热限制。", C_MUTED });
+    if (!vidOk) out.push_back({ L"VID 不可用：本机没有 SVI2 电压传感器接口，无法判断电压余量。", C_MUTED });
+    if (out.empty()) out.push_back({ L"各项指标处于正常范围。", C_MUTED });
+}
+
+static void DrawSparkReveal(HDC dc, RECT r, const Curve& c, COLORREF col, double reveal) {
+    if (c.p.size() < 2 || reveal <= 0) return;
+    double mn = c.p[0].v, mx = c.p[0].v;
+    for (auto& pt : c.p) { if (pt.v < mn) mn = pt.v; if (pt.v > mx) mx = pt.v; }
+    if (mx - mn < 1e-9) mx = mn + 1;
+    int w = (int)((r.right - r.left) * reveal);
+    if (w < 2) return;
+    HRGN clip = CreateRectRgn(r.left, r.top, r.left + w, r.bottom);
+    int saved = SaveDC(dc); SelectClipRgn(dc, clip);
+    HPEN pen = CreatePen(PS_SOLID, 2, col);
+    HGDIOBJ op = SelectObject(dc, pen);
+    POINT prev{};
+    for (size_t i = 0; i < c.p.size(); ++i) {
+        int x = r.left + (int)((double)i / (c.p.size() - 1) * (r.right - r.left));
+        int y = r.bottom - (int)((c.p[i].v - mn) / (mx - mn) * (r.bottom - r.top));
+        if (i == 0) prev = POINT{ x, y };
+        else { MoveToEx(dc, prev.x, prev.y, nullptr); LineTo(dc, x, y); prev = POINT{ x, y }; }
+    }
+    SelectObject(dc, op); DeleteObject(pen);
+    RestoreDC(dc, saved); DeleteObject(clip);
+}
+
+static void DrawAnalysis(HDC dc, RECT body, double now) {
+    double elapsed = now - g_resT0;
+
+    struct RowDef { const wchar_t* name; const Curve* c; int dec; COLORREF col; };
+    RowDef rows[] = {
+        { L"IPC", &g_st.ipc, 3, C_ACCENT },
+        { L"L3 缺失率", &g_st.l3Pct, 2, C_ORANGE },
+        { L"有效频率", &g_st.effFreq, 0, C_CYAN },
+        { L"功耗", &g_st.power, 1, C_PURPLE },
+        { L"帧时间", &g_st.frame, 2, C_GREEN },
+        { L"温度", &g_st.temp, 1, C_RED },
+        { L"VID 电压", &g_st.vid, 3, C_YELLOW },
+        { L"内存占用", &g_st.memPct, 0, C_ACCENT },
+    };
+    const int n = 8;
+    int top = body.top;
+    int rowH = 50, gap = 6;
+    for (int i = 0; i < n; ++i) {
+        double t = elapsed - i * 0.09;
+        double p = t <= 0 ? 0.0 : (t >= 0.32 ? 1.0 : t / 0.32);
+        if (p <= 0) continue;
+        double ease = 1.0 - pow(1.0 - p, 3);
+        int dy = (int)((1.0 - ease) * 16);
+        RECT r{ body.left + (int)((1.0 - ease) * 60), top + i * (rowH + gap) + dy,
+                body.right + (int)((1.0 - ease) * 60), top + i * (rowH + gap) + dy + rowH };
+        FillRound(dc, r, C_CARD, C_BORDER, 12);
+
+        RowDef& d = rows[i];
+        Stats s = CalcStats(*d.c, now, 1e9);
+        HBRUSH b = CreateSolidBrush(d.col);
+        RECT dot{ r.left + 14, r.top + 20, r.left + 24, r.top + 30 };
+        HGDIOBJ ob = SelectObject(dc, b); HGDIOBJ onp = SelectObject(dc, GetStockObject(NULL_PEN));
+        Ellipse(dc, dot.left, dot.top, dot.right, dot.bottom);
+        SelectObject(dc, onp); SelectObject(dc, ob); DeleteObject(b);
+
+        TextAt(dc, r.left + 34, r.top + 16, d.name, C_TEXT, g_fBody);
+        wchar_t v[64];
+        if (s.n) swprintf_s(v, L"%.*f", d.dec, d.c->Last());
+        else wcscpy_s(v, L"—");
+        TextAt(dc, r.left + 150, r.top + 13, v, C_TEXT, g_fH1);
+
+        wchar_t sub[160];
+        if (s.n) swprintf_s(sub, L"avg %.*f   p99 %.*f   max %.*f", d.dec, s.avg, d.dec, s.p99, d.dec, s.mx);
+        else wcscpy_s(sub, L"暂无样本");
+        TextAt(dc, r.left + 270, r.top + 20, sub, C_MUTED, g_fSmall);
+
+        RECT sp{ r.right - 360, r.top + 8, r.right - 16, r.bottom - 8 };
+        DrawSparkReveal(dc, sp, *d.c, d.col, ease);
     }
 
-    RECT bot{ body.left, top.bottom + 10, body.right, body.bottom };
-    FillRound(dc, bot, C_CARD, C_BORDER, 10);
-    TextAt(dc, bot.left + 16, bot.top + 12, L"建议", C_TEXT, g_fBody);
-    std::vector<std::wstring> sug;
-    BuildSuggestions(sug);
-    int sy = bot.top + 44;
-    for (auto& s : sug) {
-        RECT sr{ bot.left + 16, sy, bot.right - 16, sy + 26 };
-        TextBox(dc, sr, s.c_str(), C_TEXT, g_fSmall, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-        sy += 28;
-        if (sy > bot.bottom - 20) break;
+    // advice panel, revealed after the rows land
+    int ay = top + n * (rowH + gap) + 8;
+    RECT bot{ body.left, ay, body.right, body.bottom };
+    double at = elapsed - n * 0.09 - 0.15;
+    double ap = at <= 0 ? 0.0 : (at >= 0.35 ? 1.0 : at / 0.35);
+    if (ap > 0 && bot.bottom > bot.top + 40) {
+        double ease = 1.0 - pow(1.0 - ap, 3);
+        RECT rb{ bot.left, (int)(bot.top + (1.0 - ease) * 20), bot.right, bot.bottom };
+        FillRound(dc, rb, C_CARD, C_BORDER, 14);
+        TextAt(dc, rb.left + 18, rb.top + 12, L"结论与建议", C_TEXT, g_fBody);
+        std::vector<Advice> adv;
+        BuildAdvice(adv);
+        int sy = rb.top + 44;
+        for (auto& a : adv) {
+            HBRUSH ab = CreateSolidBrush(a.col);
+            RECT di{ rb.left + 20, sy + 6, rb.left + 28, sy + 14 };
+            HGDIOBJ o1 = SelectObject(dc, ab); HGDIOBJ o2 = SelectObject(dc, GetStockObject(NULL_PEN));
+            Ellipse(dc, di.left, di.top, di.right, di.bottom);
+            SelectObject(dc, o2); SelectObject(dc, o1); DeleteObject(ab);
+            RECT tr{ rb.left + 38, sy, rb.right - 18, sy + 24 };
+            TextBox(dc, tr, a.text.c_str(), C_TEXT, g_fSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            sy += 28;
+            if (sy > rb.bottom - 20) break;
+        }
     }
 }
 
@@ -734,7 +848,7 @@ static void DrawStatus(HDC dc, RECT body, double now) {
 static void DrawTopControls(HDC dc, const RECT& rc) {
     bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
     g_uprofChip = RECT{ rc.right - 768, 14, rc.right - 636, 46 };
-    FillRound(dc, g_uprofChip, upOk ? RGB(16, 40, 24) : RGB(52, 20, 24), upOk ? C_GREEN : C_RED, 12);
+    FillRound(dc, g_uprofChip, upOk ? RGB(20, 40, 44) : RGB(42, 27, 48), upOk ? C_GREEN : C_RED, 12);
     TextBox(dc, g_uprofChip, upOk ? L"uProf ✓" : L"uProf ✗", upOk ? C_GREEN : C_RED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     g_selIntRect = RECT{ rc.right - 270, 14, rc.right - 140, 46 };
@@ -760,7 +874,7 @@ static void DrawTopControls(HDC dc, const RECT& rc) {
         for (int i = 0; i < 5; ++i) {
             RECT it{ x0 + 4, y + 4 + i * 30, panel.right - 4, y + 4 + i * 30 + 28 };
             g_dropRects.push_back(it);
-            if (i == g_selInterval) FillRound(dc, it, RGB(52, 20, 24), RGB(52, 20, 24), 8);
+            if (i == g_selInterval) FillRound(dc, it, RGB(42, 27, 48), RGB(42, 27, 48), 8);
             swprintf_s(b, L"%d ms", kEff[i]);
             TextBox(dc, it, b, C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -775,7 +889,7 @@ static void DrawTopControls(HDC dc, const RECT& rc) {
             RECT it{ x0 + 4, y + 4 + i * 30, panel.right - 4, y + 4 + i * 30 + 28 };
             g_dropRects.push_back(it);
             bool sel = (i == 0) ? (g_selProc < 0) : (g_selProc == i - 1);
-            if (sel) FillRound(dc, it, RGB(52, 20, 24), RGB(52, 20, 24), 8);
+            if (sel) FillRound(dc, it, RGB(42, 27, 48), RGB(42, 27, 48), 8);
             std::wstring t = (i == 0) ? std::wstring(L"全系统 (system-wide)")
                 : (g_procs[i - 1].name + L"  (pid " + std::to_wstring(g_procs[i - 1].pid) + L")");
             RECT tx = it; tx.left += 10;
@@ -784,10 +898,25 @@ static void DrawTopControls(HDC dc, const RECT& rc) {
     }
 }
 
+static void AlphaFill(HDC dc, const RECT& r, COLORREF col, BYTE alpha) {
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (w <= 0 || h <= 0) return;
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+    HGDIOBJ o = SelectObject(m, bmp);
+    HBRUSH br = CreateSolidBrush(col);
+    RECT z{ 0, 0, w, h };
+    FillRect(m, &z, br);
+    DeleteObject(br);
+    BLENDFUNCTION bf{ AC_SRC_OVER, 0, alpha, 0 };
+    AlphaBlend(dc, r.left, r.top, w, h, m, 0, 0, w, h, bf);
+    SelectObject(m, o);
+    DeleteObject(bmp);
+    DeleteDC(m);
+}
+
 static void DrawOnboarding(HDC dc, const RECT& rc) {
-    HBRUSH sb = CreateSolidBrush(RGB(5, 6, 9));
-    FillRect(dc, &rc, sb);
-    DeleteObject(sb);
+    AlphaFill(dc, rc, RGB(4, 6, 10), 190);
     int cw = 820, ch = 470;
     RECT card{ rc.left + (rc.right - rc.left - cw) / 2, rc.top + (rc.bottom - rc.top - ch) / 2, 0, 0 };
     card.right = card.left + cw; card.bottom = card.top + ch;
@@ -813,7 +942,7 @@ static void DrawOnboarding(HDC dc, const RECT& rc) {
     }
     g_onboardBtn = RECT{ card.right - 240, card.bottom - 78, card.right - 40, card.bottom - 28 };
     FillRound(dc, g_onboardBtn, C_ACCENT, C_ACCENT, 14);
-    TextBox(dc, g_onboardBtn, L"开始使用", RGB(255, 255, 255), g_fBody, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    TextBox(dc, g_onboardBtn, L"开始使用", RGB(42, 27, 48), g_fBody, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 static void DrawProcessor(HDC dc, RECT body, double now) {
@@ -842,7 +971,7 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
         RECT r{ x + col * 124, y + row * 56, x + col * 124 + 114, y + row * 56 + 46 };
         g_coreRects[i] = r;
         bool on = g_coreOn[i];
-        FillRound(dc, r, on ? RGB(52, 20, 24) : C_BG, on ? C_ACCENT : C_BORDER, 12);
+        FillRound(dc, r, on ? RGB(42, 27, 48) : C_BG, on ? C_ACCENT : C_BORDER, 12);
         wchar_t lbl[32]; swprintf_s(lbl, L"C%d  %s", i, on ? L"ON" : L"OFF");
         TextBox(dc, r, lbl, on ? C_TEXT : C_MUTED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
@@ -873,7 +1002,7 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
     RECT pr{ rc2.left + 20, ny + 28, rc2.right - 20, ny + 48 };
     TextBox(dc, pr, pathLine.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     g_uprofBtn = RECT{ rc2.left + 20, rc2.bottom - 62, rc2.left + 220, rc2.bottom - 20 };
-    FillRound(dc, g_uprofBtn, RGB(52, 20, 24), C_ACCENT, 12);
+    FillRound(dc, g_uprofBtn, RGB(42, 27, 48), C_ACCENT, 12);
     TextBox(dc, g_uprofBtn, L"选择 AMDuProfPcm.exe…", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -888,6 +1017,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             CreateDirectoryW(dir.c_str(), nullptr);
             std::wstring flag = dir + L"\\onboarded.flag";
             FILE* f = nullptr; if (_wfopen_s(&f, flag.c_str(), L"w") == 0 && f) fclose(f);
+            ShowWindow(g_btn, SW_SHOW);
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return;
@@ -918,6 +1048,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             if (g_st.page != i) {
                 g_st.page = i;
                 if (i == 2) { LoadReports(); if (g_st.selReport < 0 && !g_st.reports.empty()) { g_st.selReport = 0; LoadReportDetail(0); } }
+                if (i == 3) { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); }
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return;
@@ -973,7 +1104,7 @@ void DrawAll(HDC dc, const RECT& rc, AppState& st) {
     }
 
     // page title in top bar
-    const wchar_t* titles[5] = { L"监控", L"处理器", L"报告", L"分析", L"当前状态" };
+    const wchar_t* titles[5] = { L"监控", L"处理器", L"报告", L"结果", L"当前状态" };
     TextAt(dc, SIDEBAR_W + 16, 12, titles[st.page], C_TEXT, g_fTitle);
     if (!st.statusDetail.empty())
         TextAt(dc, SIDEBAR_W + 16, 42, st.statusDetail.c_str(), C_MUTED, g_fTiny);
@@ -1018,6 +1149,7 @@ static void RefreshPoll() {
 }
 
 static void SysTick() {
+    { MEMORYSTATUSEX ms{ sizeof(MEMORYSTATUSEX) }; if (GlobalMemoryStatusEx(&ms)) g_st.memPct.Push(NowSec(), (double)ms.dwMemoryLoad); }
     SysMetrics m;
     if (g_st.sys.Sample(m)) {
         g_st.sysOk = true;
@@ -1161,6 +1293,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         std::wstring flag = std::wstring(appdata) + L"\\PerfMonitor\\onboarded.flag";
         g_showOnboarding = (GetFileAttributesW(flag.c_str()) == INVALID_FILE_ATTRIBUTES);
 
+        if (g_showOnboarding) ShowWindow(g_btn, SW_HIDE);
+
         g_st.status = L"Idle";
         g_st.statusDetail = L"选择目标后点 Start。";
         SetTimer(hwnd, 2, 1000, nullptr);
@@ -1180,11 +1314,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT r = di->rcItem;
             bool down = (di->itemState & ODS_SELECTED) != 0;
             FillRect(di->hDC, &r, g_bgBrush);   // owner-draw leaves the default white face behind the rounded corners
-            FillRound(di->hDC, r, down ? RGB(196, 20, 28) : C_ACCENT, C_ACCENT, 12);
+            FillRound(di->hDC, r, down ? RGB(240, 154, 114) : C_ACCENT, C_ACCENT, 12);
             wchar_t txt[32]; GetWindowTextW(di->hwndItem, txt, 32);
             HGDIOBJ of = SelectObject(di->hDC, g_fBody);
             SetBkMode(di->hDC, TRANSPARENT);
-            SetTextColor(di->hDC, RGB(255, 255, 255));
+            SetTextColor(di->hDC, RGB(42, 27, 48));
             DrawTextW(di->hDC, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(di->hDC, of);
             return TRUE;
@@ -1203,6 +1337,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 1) RefreshPoll();
         else if (wp == 2) { SysTick(); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 3) FrameTick();
+        else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     case WM_ERASEBKGND:
         return 1;

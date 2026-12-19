@@ -541,11 +541,23 @@ bool UProfCollector::Poll(std::vector<Sample>& out) {
 
     // A round that exits well before its configured duration means uProf could
     // not acquire the PMU collector (typically another client holds it). Back
-    // off instead of respawning in a tight loop.
+    // off instead of respawning in a tight loop, and on the first miss drop the
+    // -p binding: if the target process is in a state uProf cannot attach to,
+    // the round is lost even though system-wide counters would have worked.
     ULONGLONG elapsed = GetTickCount() - roundStartedTick_;
-    if (out.empty() && elapsed < (ULONGLONG)roundSec_ * 500) {
-        backoffUntilTick_ = GetTickCount() + 2000;
-        LogLine("poll: round ended early (%llu ms), backing off", elapsed);
+    if (out.empty()) {
+        ++emptyStreak_;
+        if (emptyStreak_ == 1 && targetPid_ > 0) {
+            targetPid_ = 0;
+            LogLine("poll: empty round, retrying without -p (target binding dropped)");
+        }
+        if (elapsed < (ULONGLONG)roundSec_ * 500) {
+            backoffUntilTick_ = GetTickCount() + 1500;
+            LogLine("poll: round ended early (%llu ms), backing off", elapsed);
+        }
+    } else {
+        emptyStreak_ = 0;
+        error_.clear();
     }
 
     if (GetTickCount() >= backoffUntilTick_) LaunchRound();

@@ -57,4 +57,5 @@ private:
     unsigned roundCounter_ = 0;
     unsigned long roundStartedTick_ = 0;
     unsigned long backoffUntilTick_ = 0;
+    int emptyStreak_ = 0;
 };
