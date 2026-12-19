@@ -380,15 +380,18 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
     int cL3M = findIn(sysStart, sysEnd, "L3 Miss");
     int cL3P = findIn(sysStart, sysEnd, "L3 Miss %");
     int cL3L = findIn(sysStart, sysEnd, "Ave L3 Miss Latency");
+    int cMemBw = -1; for (int i = 0; i < (int)metric.size(); ++i) if (metric[i] == "Total Mem Bw (GB/s)") { cMemBw = i; break; }
 
-    std::map<int, int> coreUtilCol, coreIpcCol, coreFreqCol;
+    std::map<int, int> coreUtilCol, coreIpcCol, coreFreqCol, coreBrCol;
     for (auto& kv : coreRanges) {
         int cu = findIn(kv.second.first, kv.second.second, "Utilization (%)");
         int ci = findIn(kv.second.first, kv.second.second, "IPC (Sys + User)");
         int cf = findIn(kv.second.first, kv.second.second, "Eff Freq (MHz)");
+        int cb = findIn(kv.second.first, kv.second.second, "Retired Branches Mispredicted (pti)");
         if (cu >= 0) coreUtilCol[kv.first] = cu;
         if (ci >= 0) coreIpcCol[kv.first] = ci;
         if (cf >= 0) coreFreqCol[kv.first] = cf;
+        if (cb >= 0) coreBrCol[kv.first] = cb;
     }
     if (coreUtilCol.empty()) { diag = "no utilization columns"; return false; }
     if ((int)coreUtilCol.size() > cores) cores = (int)coreUtilCol.size();
@@ -454,6 +457,8 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
             if (cellValid(v, kv.second)) { freqSum += num(v, kv.second); ++freqCount; }
         }
         s.effFreq = freqCount ? freqSum / freqCount : 0.0;
+        s.memBw = cMemBw >= 0 ? num(v, cMemBw) : 0.0;
+        { double brSum = 0; int brCount = 0; for (auto& kv : coreBrCol) if (cellValid(v, kv.second)) { brSum += num(v, kv.second); ++brCount; } s.branchMiss = brCount ? brSum / brCount : 0.0; }
 
         // Belt-and-braces: an all-zero row is a dropped sample, never real data.
         bool allZero = (s.ipc == 0.0 && s.l3MissPct == 0.0 && s.l3Miss == 0.0);

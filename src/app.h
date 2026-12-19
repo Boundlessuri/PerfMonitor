@@ -63,7 +63,7 @@ struct AppState {
     std::wstring status;
     std::wstring statusDetail;
 
-    Curve ipc, l3Pct, l3Lat, effFreq, power, temp, vid, memPct;
+    Curve ipc, l3Pct, l3Lat, effFreq, power, temp, vid, memPct, memBw, brMiss;
     std::vector<Curve> util;
     Curve frame;
 

@@ -313,7 +313,7 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
 static void DrawMonitor(HDC dc, RECT body, double now) {
     const int gap = 10;
     int cw = (body.right - body.left - gap) / 2;
-    int ch = (body.bottom - body.top - 3 * gap) / 4;
+    int ch = (body.bottom - body.top - 4 * gap) / 5;
     auto cell = [&](int col, int row) -> RECT {
         int x = body.left + col * (cw + gap);
         int y = body.top + row * (ch + gap);
@@ -369,6 +369,20 @@ static void DrawMonitor(HDC dc, RECT body, double now) {
         swprintf_s(val, ok ? L"%.3f V" : L"不可用", g_st.vid.Last());
         swprintf_s(sub, ok ? L"avg %.3f  p99 %.3f  max %.3f" : L"需要 SVI2 传感器驱动", s.avg, s.p99, s.mx);
         DrawChartCard(dc, cell(1, 3), L"VID 电压 (V)", val, sub, g_st.vid, now, C_YELLOW, 0, true, 3, L"");
+    }
+    {
+        Stats s = CalcStats(g_st.memBw, now, kWin);
+        bool ok = !g_st.memBw.Empty();
+        swprintf_s(val, ok ? L"%.2f GB/s" : L"不可用", g_st.memBw.Last());
+        swprintf_s(sub, ok ? L"avg %.2f  p99 %.2f  max %.2f" : L"uProf 未提供该指标", s.avg, s.p99, s.mx);
+        DrawChartCard(dc, cell(0, 4), L"内存带宽 (GB/s)", val, sub, g_st.memBw, now, C_CYAN, 0, true, 2, L"");
+    }
+    {
+        Stats s = CalcStats(g_st.brMiss, now, kWin);
+        bool ok = !g_st.brMiss.Empty();
+        swprintf_s(val, ok ? L"%.2f ‰" : L"不可用", g_st.brMiss.Last());
+        swprintf_s(sub, ok ? L"avg %.2f  p99 %.2f  max %.2f" : L"uProf 未提供该指标", s.avg, s.p99, s.mx);
+        DrawChartCard(dc, cell(1, 4), L"分支预测失误 (‰ 每千条指令)", val, sub, g_st.brMiss, now, C_ORANGE, 0, true, 1, L"");
     }
 }
 
@@ -1485,6 +1499,8 @@ static void RefreshPoll() {
             g_st.ipc.Push(t, s.ipc);
             g_st.l3Pct.Push(t, s.l3MissPct);
             g_st.l3Lat.Push(t, s.l3Latency);
+            g_st.memBw.Push(t, s.memBw);
+            g_st.brMiss.Push(t, s.branchMiss);
             if (s.effFreq > 0) g_st.effFreq.Push(t, s.effFreq);
             if (g_st.util.size() < s.util.size()) g_st.util.resize(s.util.size());
             for (size_t c = 0; c < s.util.size(); ++c) g_st.util[c].Push(t, s.util[c]);

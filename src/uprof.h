@@ -9,6 +9,8 @@ struct Sample {
     double l3MissPct;
     double l3Latency;
     double effFreq = 0;        // mean of per-core "Eff Freq (MHz)"
+    double memBw = 0;          // Total Mem Bw (GB/s)
+    double branchMiss = 0;     // Retired Branches Mispredicted (pti)
     std::vector<double> util;  // per-core utilization, index = core id
 };
 
