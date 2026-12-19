@@ -97,13 +97,10 @@ static std::wstring WorkRoot() {
     {
         bool ascii = true;
         for (wchar_t ch : cached) if (ch >= 128) { ascii = false; break; }
-        std::wstring diag = L"C:/Users/Li_Xu/AppData/Local/Temp/alias_diag.txt";
         FILE* df = nullptr;
-        if (_wfopen_s(&df, diag.c_str(), L"w") == 0 && df) { fwprintf(df, L"enter ascii=%d cached=[%s]\n", (int)ascii, cached.c_str()); fclose(df); }
         if (!ascii) {
             wchar_t tmp[MAX_PATH] = { 0 };
             DWORD r = GetEnvironmentVariableW(L"TEMP", tmp, MAX_PATH);
-            if (_wfopen_s(&df, diag.c_str(), L"a") == 0 && df) { fwprintf(df, L"TEMP ret=%lu val=[%s]\n", r, tmp); fclose(df); }
             if (r && tmp[0]) {
                 std::wstring alias = std::wstring(tmp) + L"\\PerfMonitorWork";
                 if (GetFileAttributesW(alias.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -118,7 +115,6 @@ static std::wstring WorkRoot() {
                     BOOL ok = CreateProcessW(nullptr, mut.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, WorkRoot().c_str(), &si, &pi);
                     DWORD le = GetLastError();
                     if (ok) { WaitForSingleObject(pi.hProcess, 3000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
-                    if (_wfopen_s(&df, diag.c_str(), L"a") == 0 && df) { fwprintf(df, L"CreateProcess=%d err=%lu aliasExists=%d\n", (int)ok, le, (int)(GetFileAttributesW(alias.c_str()) != INVALID_FILE_ATTRIBUTES)); fclose(df); }
                 }
                 if (GetFileAttributesW(alias.c_str()) != INVALID_FILE_ATTRIBUTES) cached = alias;
             }
@@ -130,18 +126,14 @@ static std::wstring WorkRoot() {
     {
         bool ascii = true;
         for (wchar_t ch : cached) if (ch >= 128) { ascii = false; break; }
-        { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"w") == 0 && df) { fwprintf(df, L"enter ascii=%d cached=[%s]\n", (int)ascii, cached.c_str()); fclose(df); } }
         if (!ascii) {
             for (wchar_t L = L'Z'; L >= L'N'; --L) {
                 wchar_t dev[3] = { L, L':', 0 };
                 DWORD dt = GetDriveTypeW(dev); if (dt != DRIVE_NO_ROOT_DIR && dt != DRIVE_UNKNOWN) continue;
                 std::wstring tgt = L"\\??\\" + cached;
-                { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"a") == 0 && df) { fwprintf(df, L"try %c: dt=%lu tgt=[%s]\n", (wchar_t)L, (unsigned long)dt, tgt.c_str()); fclose(df); } }
                 BOOL dok = DefineDosDeviceW(DDD_RAW_TARGET_PATH, dev, tgt.c_str());
                 DWORD derr = GetLastError();
-                { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"a") == 0 && df) { fwprintf(df, L"define ok=%d err=%lu\n", (int)dok, (unsigned long)derr); fclose(df); } }
                 if (dok) {
-                    { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"a") == 0 && df) { fwprintf(df, L"mapped to %s\n", cached.c_str()); fclose(df); } }
                     cached = std::wstring(dev) + L"\\";
                     break;
                 }
