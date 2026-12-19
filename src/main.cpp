@@ -46,6 +46,11 @@ static RECT g_repCardRects[9]{};
 static RECT g_repBackRect{};
 static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
+static POINT g_mousePos{};
+static RECT g_detPlot{};
+static const std::vector<float>* g_detSer = nullptr;
+static int g_detDec = 2;
+static const wchar_t* g_detUnit = L"";
 static std::vector<RECT> g_repSparkIpcs, g_repSparkFrames;
 
 struct ProcEntry { int pid; std::wstring name; std::wstring title; };
@@ -711,6 +716,7 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     FillRound(dc, ch, C_BG, C_BORDER, 10);
     RECT plot{ ch.left + 60, ch.top + 26, ch.right - 20, ch.bottom - 28 };
     double ymax = mx * 1.12; if (ymax <= 0) ymax = 1.0;
+    g_detPlot = plot; g_detSer = ser; g_detDec = dec; g_detUnit = unit;
     HPEN gpen = CreatePen(PS_SOLID, 1, RGB(226, 230, 238));
     HGDIOBJ oldp = SelectObject(dc, gpen);
     for (int i = 0; i <= 4; ++i) {
@@ -769,6 +775,25 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
         SelectObject(dc, op2); SelectObject(dc, ob2); DeleteObject(b);
         wchar_t ml[48]; swprintf_s(ml, L"max %.*f%s", dec, mx, unit);
         TextAt(dc, x + 10 < plot.right - 100 ? x + 10 : x - 100, y - 18, ml, C_TEXT, g_fTiny);
+    }
+    if (g_detSer == ser && n > 1 && g_mousePos.x >= plot.left && g_mousePos.x <= plot.right && g_mousePos.y >= plot.top && g_mousePos.y <= plot.bottom) {
+        int hi = (int)lround((double)(g_mousePos.x - plot.left) / (plot.right - plot.left) * (n - 1));
+        if (hi < 0) hi = 0; if (hi > n - 1) hi = n - 1;
+        int hx = plot.left + (int)((double)hi / (n - 1) * (plot.right - plot.left));
+        HPEN cpen = CreatePen(PS_SOLID, 1, RGB(160, 166, 180));
+        HGDIOBJ cop = SelectObject(dc, cpen);
+        MoveToEx(dc, hx, plot.top, nullptr); LineTo(dc, hx, plot.bottom);
+        SelectObject(dc, cop); DeleteObject(cpen);
+        int hy = plot.bottom - (int)((*ser)[hi] / ymax * (plot.bottom - plot.top));
+        HBRUSH hb = CreateSolidBrush(col); HGDIOBJ hob = SelectObject(dc, hb); HGDIOBJ hop = SelectObject(dc, GetStockObject(NULL_PEN));
+        Ellipse(dc, hx - 5, hy - 5, hx + 5, hy + 5);
+        SelectObject(dc, hop); SelectObject(dc, hob); DeleteObject(hb);
+        double tt = -(double)(n - 1 - hi) * (d.s.duration / (n - 1));
+        wchar_t rd[96]; swprintf_s(rd, L"%.1fs   %.*f%s", tt, dec, (double)(*ser)[hi], unit);
+        int bw2 = 150; int bx = hx + 12; if (bx + bw2 > ch.right - 8) bx = hx - 12 - bw2; int byy = ch.top + 8;
+        RECT rb{ bx, byy, bx + bw2, byy + 26 };
+        FillRound(dc, rb, RGB(255,255,255), C_BORDER, 8);
+        TextBox(dc, rb, rd, C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
     std::wstring ex, ad;
@@ -1565,8 +1590,8 @@ void DrawAll(HDC dc, const RECT& rc, AppState& st) {
     // page title in top bar
     const wchar_t* titles[3] = { L"监控", L"处理器", L"报告" };
     TextAt(dc, SIDEBAR_W + 16, 12, titles[st.page], C_TEXT, g_fTitle);
-    if (!st.statusDetail.empty())
-        TextAt(dc, SIDEBAR_W + 16, 42, st.statusDetail.c_str(), C_MUTED, g_fTiny);
+    if (st.page == 0) { if (!st.statusDetail.empty()) TextAt(dc, SIDEBAR_W + 16, 42, st.statusDetail.c_str(), C_MUTED, g_fTiny); }
+    else { const wchar_t* subT[3] = { L"", L"先选处理器，再决定观察哪些核心", L"历史采集整理成报告，点开任意一项看详情" }; TextAt(dc, SIDEBAR_W + 16, 42, subT[st.page], C_MUTED, g_fTiny); }
 
     DrawTopControls(dc, rc);
     if (g_showOnboarding) DrawOnboarding(dc, rc);
@@ -1783,7 +1808,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 
         g_st.status = L"Idle";
-        g_st.statusDetail = L"打开即自动采集，可随时 Stop / Start。";
+        g_st.statusDetail = L"打开页面就在记录，按 Start 另存一份报告。";
         { wchar_t mp2[MAX_PATH] = { 0 }; GetModuleFileNameW(nullptr, mp2, MAX_PATH); bool na = false; for (const wchar_t* pp = mp2; *pp; ++pp) if (*pp >= 128) { na = true; break; } if (na) g_st.statusDetail = L"⚠ 程序在含中文的路径下：uProf 无法生成报告。请把整个文件夹移到纯英文路径（如 C:\\PerfMonitor）再运行。"; }
         SetTimer(hwnd, 2, 1000, nullptr);
         SetTimer(hwnd, 3, 500, nullptr);
@@ -1816,6 +1841,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         if (g_showOnboarding) return 0;
         if (LOWORD(wp) == 1001) { if (g_recording) StopCollection(); else StartCollection(); }
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        g_mousePos.x = GET_X_LPARAM(lp); g_mousePos.y = GET_Y_LPARAM(lp);
+        if (g_detSer) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
     case WM_LBUTTONDOWN: {
