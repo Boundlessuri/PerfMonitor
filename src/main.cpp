@@ -989,7 +989,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         TextAt(dc, bot.left + 16, bot.top + 10, L"结论与建议", C_TEXT, g_fBody);
         std::vector<std::wstring> adv;
         if (s.l3Avg >= 25.0) { wchar_t b2[240]; swprintf_s(b2, L"• 超内存：L3 缺失率平均 %.1f%% 偏高，提升内存频率/收紧时序可减少缺失。", s.l3Avg); adv.push_back(b2); }
-        if (s.effAvg > 0) { wchar_t b2[200]; swprintf_s(b2, L"• 平均有效频率 %.0f MHz。", s.effAvg); adv.push_back(b2); }
+        if (s.effAvg > 0) { double mxEff = 0; for (float f : d.effSeries) if (f > mxEff) mxEff = f; wchar_t b2[240]; if (mxEff <= 0) mxEff = s.effAvg; swprintf_s(b2, L"• 平均有效频率 %.0f MHz，最高 %.0f MHz；可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", s.effAvg, mxEff, mxEff + 200.0); adv.push_back(b2); }
         if (s.hasTemp) { wchar_t b2[200]; swprintf_s(b2, L"• 平均温度 %.1f °C。", s.tempAvg); adv.push_back(b2); }
         if (s.hasVid) { wchar_t b2[200]; swprintf_s(b2, L"• 平均 VID 电压 %.3f V。", s.vidAvg); adv.push_back(b2); }
         if (s.hasFrame) { wchar_t b2[220]; swprintf_s(b2, L"• 帧时间 平均 %.2f ms / p99 %.2f / 最大 %.2f ms。", s.frameAvg, s.frameP99, s.frameMax); adv.push_back(b2); }
