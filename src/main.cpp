@@ -57,6 +57,7 @@ static bool g_coreOn[16];
 static RECT g_coreRects[16];
 static std::wstring g_uprofPath;
 static RECT g_uprofBtn{};
+static RECT g_uprofChip{};
 
 static double NowSec() { return (double)GetTickCount64() / 1000.0; }
 
@@ -731,6 +732,11 @@ static void DrawStatus(HDC dc, RECT body, double now) {
 }
 
 static void DrawTopControls(HDC dc, const RECT& rc) {
+    bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
+    g_uprofChip = RECT{ rc.right - 768, 14, rc.right - 636, 46 };
+    FillRound(dc, g_uprofChip, upOk ? RGB(16, 40, 24) : RGB(52, 20, 24), upOk ? C_GREEN : C_RED, 12);
+    TextBox(dc, g_uprofChip, upOk ? L"uProf ✓" : L"uProf ✗", upOk ? C_GREEN : C_RED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
     g_selIntRect = RECT{ rc.right - 270, 14, rc.right - 140, 46 };
     FillRound(dc, g_selIntRect, C_CARD, C_BORDER, 12);
     wchar_t b[64];
@@ -788,15 +794,19 @@ static void DrawOnboarding(HDC dc, const RECT& rc) {
     FillRound(dc, card, C_CARD, C_ACCENT, 18);
     TextAt(dc, card.left + 40, card.top + 30, L"欢迎使用 PerfMonitor", C_TEXT, g_fTitle);
     TextAt(dc, card.left + 40, card.top + 68, L"锐龙平台性能监视器 · 首次使用引导", C_MUTED, g_fSmall);
-    const wchar_t* lines[5] = {
+    wchar_t upLine[200];
+    bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
+    swprintf_s(upLine, L"6.  uProf 引擎：%s —— 在「处理器」页可以查看路径或重新选择 AMDuProfPcm.exe。", upOk ? L"已检测到 ✓" : L"未找到 ✗");
+    const wchar_t* lines[6] = {
         L"1.  先启动游戏，在顶部「目标」里选中它（不选也能用，只是没有帧时间曲线）。",
         L"2.  「处理器」页可以勾选要显示的核心，默认全部显示。",
         L"3.  顶部「间隔」选择轮询频率，然后点 Start 开始采集。",
         L"4.  曲线在固定的 30 秒时间窗内滚动；点 Stop 结束并自动保存一份报告。",
         L"5.  温度 / VID 电压取决于平台是否提供传感器，不可用时会明确标注。",
+        upLine,
     };
-    int ty = card.top + 112;
-    for (int i = 0; i < 5; ++i) {
+    int ty = card.top + 104;
+    for (int i = 0; i < 6; ++i) {
         RECT tr{ card.left + 40, ty, card.right - 40, ty + 30 };
         TextBox(dc, tr, lines[i], C_TEXT, g_fBody, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         ty += 44;
@@ -895,6 +905,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
         g_dropdown = 0;
         InvalidateRect(hwnd, nullptr, FALSE);
     }
+    if (PtInRect(&g_uprofChip, pt)) { g_dropdown = 0; g_st.page = 1; InvalidateRect(hwnd, nullptr, FALSE); return; }
     if (PtInRect(&g_selIntRect, pt)) { g_dropdown = (g_dropdown == 1) ? 0 : 1; InvalidateRect(hwnd, nullptr, FALSE); return; }
     if (PtInRect(&g_selProcRect, pt)) {
         if (g_dropdown != 2) RefreshProcessList();
@@ -1168,6 +1179,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (di->CtlID == 1001) {
             RECT r = di->rcItem;
             bool down = (di->itemState & ODS_SELECTED) != 0;
+            FillRect(di->hDC, &r, g_bgBrush);   // owner-draw leaves the default white face behind the rounded corners
             FillRound(di->hDC, r, down ? RGB(196, 20, 28) : C_ACCENT, C_ACCENT, 12);
             wchar_t txt[32]; GetWindowTextW(di->hwndItem, txt, 32);
             HGDIOBJ of = SelectObject(di->hDC, g_fBody);

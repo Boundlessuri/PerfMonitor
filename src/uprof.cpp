@@ -9,6 +9,7 @@
 #include <cctype>
 #include <map>
 #include <cstdarg>
+#include <intrin.h>
 #include <cstdio>
 
 #pragma comment(lib, "shlwapi.lib")
@@ -122,21 +123,75 @@ static std::wstring ExeDir() {
     return buf;
 }
 
+static void CpuFamilyModel(int& fam, int& model) {
+    int r[4] = { 0 };
+    __cpuid(r, 1);
+    int baseFam = (r[0] >> 8) & 0xF;
+    int extFam = (r[0] >> 20) & 0xFF;
+    fam = (baseFam == 0xF) ? (baseFam + extFam) : baseFam;
+    int baseModel = (r[0] >> 4) & 0xF;
+    int extModel = (r[0] >> 16) & 0xF;
+    model = (fam >= 0x17) ? ((extModel << 4) | baseModel) : baseModel;
+}
+
+// Picks the uProf metric config that matches THIS CPU: an exact model match if
+// present, otherwise the most complete config of the same family with its
+// model window widened. Falls back to the shipped Zen2 config.
 static bool StageConfig(std::wstring& outConf, std::wstring& err) {
-    std::wstring src = ExeDir() + L"\\res\\uprof_zen2_0x71.conf";
-    if (GetFileAttributesW(src.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        err = L"Missing res\\uprof_zen2_0x71.conf next to the executable.";
-        return false;
-    }
-    std::wstring dst = WorkFile(L"uprof_zen2_0x71.conf");
-    if (GetFileAttributesW(dst.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        if (!CopyFileW(src.c_str(), dst.c_str(), FALSE)) {
-            err = L"Cannot stage uProf config to " + dst;
-            return false;
+    int fam = 0, model = 0;
+    CpuFamilyModel(fam, model);
+    wchar_t name[64];
+    swprintf_s(name, L"uprof_auto_%x_%x.conf", fam, model);
+    std::wstring dst = WorkFile(name);
+
+    const wchar_t* cfgDir = L"C:\\Program Files\\AMD\\AMDuProf\\bin\\Data\\Config";
+    wchar_t best[260] = { 0 };
+    wchar_t exact[300];
+    swprintf_s(exact, L"%s\\0x%x_0x%x.conf", cfgDir, fam, model);
+    if (GetFileAttributesW(exact) != INVALID_FILE_ATTRIBUTES) {
+        wcscpy_s(best, exact);
+    } else {
+        wchar_t pat[300];
+        swprintf_s(pat, L"%s\\0x%x_0x*.conf", cfgDir, fam);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pat, &fd);
+        long long bestSize = -1;
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                long long sz = ((long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                if (sz > bestSize) { bestSize = sz; swprintf_s(best, L"%s\\%s", cfgDir, fd.cFileName); }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
         }
     }
-    outConf = dst;
-    return true;
+
+    if (best[0]) {
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, best, L"rb") == 0 && f) {
+            fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+            std::string s((size_t)sz, '\0');
+            fread(&s[0], 1, (size_t)sz, f); fclose(f);
+            size_t p1 = s.find("modellow=");
+            size_t p2 = s.find("modelhigh=");
+            auto repl = [&](size_t pos, const char* val) {
+                size_t q1 = s.find('"', pos), q2 = s.find('"', q1 + 1);
+                if (q1 != std::string::npos && q2 != std::string::npos) s.replace(q1 + 1, q2 - q1 - 1, val);
+            };
+            if (p1 != std::string::npos) repl(p1, "00");
+            if (p2 != std::string::npos) repl(p2, "ff");
+            FILE* g = nullptr;
+            if (_wfopen_s(&g, dst.c_str(), L"wb") == 0 && g) { fwrite(s.data(), 1, s.size(), g); fclose(g); }
+        }
+        if (GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
+    }
+
+    std::wstring src = ExeDir() + L"\\res\\uprof_zen2_0x71.conf";
+    if (GetFileAttributesW(src.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (CopyFileW(src.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
+    }
+    err = L"找不到 uProf 配置文件（Data\\Config 与 res\\ 都没有）";
+    return false;
 }
 
 // uProf emits a preamble, then a LEVEL row naming the aggregation blocks
