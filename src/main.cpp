@@ -1162,6 +1162,26 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
     TextBox(dc, g_uprofBtn, L"选择 AMDuProfPcm.exe…", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
+static void SaveCorePrefs() {
+    wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
+    std::wstring dir = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring p = dir + L"\\cores.txt";
+    FILE* f = nullptr; if (_wfopen_s(&f, p.c_str(), L"w, ccs=UTF-8") == 0 && f) {
+        for (int i = 0; i < 16; ++i) fwprintf(f, i == 15 ? L"%d" : L"%d,", g_coreOn[i] ? 1 : 0);
+        fclose(f);
+    }
+}
+static void LoadCorePrefs() {
+    wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
+    std::wstring p = std::wstring(ad) + L"\\PerfMonitor\\cores.txt";
+    FILE* f = nullptr; if (_wfopen_s(&f, p.c_str(), L"r, ccs=UTF-8") != 0 || !f) return;
+    wchar_t buf[256] = { 0 };
+    if (fgetws(buf, 256, f)) {
+        int idx = 0; wchar_t* ctx = nullptr; wchar_t* tok = wcstok(buf, L",\r\n", &ctx);
+        while (tok && idx < 16) { g_coreOn[idx++] = (_wtoi(tok) != 0); tok = wcstok(nullptr, L",\r\n", &ctx); }
+    }
+    fclose(f);
+}
 static void HandleClick(HWND hwnd, int x, int y) {
     POINT pt{ x, y };
     if (g_showOnboarding) {
@@ -1233,7 +1253,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             return;
         }
         for (int i = 0; i < 16; ++i) {
-            if (PtInRect(&g_coreRects[i], pt)) { g_coreOn[i] = !g_coreOn[i]; InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_coreRects[i], pt)) { g_coreOn[i] = !g_coreOn[i]; SaveCorePrefs(); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
     }
 }
@@ -1458,6 +1478,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_btn = CreateWindowW(L"BUTTON", L"Start", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 90, 30, hwnd, (HMENU)1001, nullptr, nullptr);
 
         for (int i = 0; i < 16; ++i) g_coreOn[i] = true;
+        LoadCorePrefs();
         g_selProc = -1;
 
         wchar_t appdata[MAX_PATH] = { 0 };
