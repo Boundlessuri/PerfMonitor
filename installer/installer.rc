@@ -1,6 +1,5 @@
 #include <winver.h>
 101 RCDATA "PerfMonitor.exe"
-102 RCDATA "uprof_zen2_0x71.conf"
 103 RCDATA "inpoutx64.sys"
 104 RCDATA "inpoutx64.dll"
 1 24 "installer.manifest"

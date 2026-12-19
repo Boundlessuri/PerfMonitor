@@ -91,7 +91,7 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
     std::wstring confPath = resdir + L"\\uprof_zen2_0x71.conf";
     std::wstring dllPath = dir + L"\\inpoutx64.dll";
     if (!ExtractRes(IDR_EXE, exePath)) return false;
-    if (!ExtractRes(IDR_CONF, confPath)) return false;
+    ExtractRes(IDR_CONF, confPath);
     ExtractRes(IDR_DLL, dllPath);
 
     InstallKernelDriver(drvMsg);
