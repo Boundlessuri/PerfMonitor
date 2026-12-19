@@ -47,7 +47,7 @@ static RECT g_repBackRect{};
 static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
 static RECT g_repReplay{};
-static bool g_cardOn[10] = { true, true, true, true, true, true, true, true, true, true };
+static bool g_cardOn[10] = { true, true, true, false, false, false, true, false, true, true };
 static bool g_cardPanel = false;
 static RECT g_cardBtn{}, g_cardRows[10]{};
 static const wchar_t* kCardNames[10] = { L"IPC", L"L3 缺失率", L"分核心占用", L"帧时间", L"CPU 有效频率", L"功耗", L"温度", L"VID 电压", L"内存带宽", L"分支预测失误" };
@@ -740,9 +740,9 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     double avg = 0, p99 = 0, mx = 0; VecStats(*ser, avg, p99, mx);
     wchar_t sv[4][40]; const wchar_t* st[4];
     if (idx == 2) {
-        st[0] = L"平均帧时间"; swprintf_s(sv[0], L"%.2f ms", avg);
-        st[1] = L"1% Low（p99）"; swprintf_s(sv[1], L"%.2f ms", p99);
-        st[2] = L"最大帧"; swprintf_s(sv[2], L"%.2f ms", mx);
+        st[0] = L"平均帧时间"; swprintf_s(sv[0], L"%.2f ms · %.0f FPS", avg, avg > 0 ? 1000.0 / avg : 0.0);
+        st[1] = L"1% Low（p99）"; swprintf_s(sv[1], L"%.2f ms · %.0f FPS", p99, p99 > 0 ? 1000.0 / p99 : 0.0);
+        st[2] = L"最大帧时间"; swprintf_s(sv[2], L"%.2f ms · %.0f FPS", mx, mx > 0 ? 1000.0 / mx : 0.0);
         st[3] = L"样本数"; swprintf_s(sv[3], L"%d", (int)ser->size());
     } else {
         st[0] = L"平均值"; swprintf_s(sv[0], L"%.*f%s", dec, avg, unit);
@@ -848,8 +848,8 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     case 2: ex = L"帧时间越低越流畅；1% Low 反映最差那 1% 的帧，卡顿点是超过 max(1.35×平均, 12ms) 的帧。"; ad = L"卡顿点较多时，可依次排查后台叠加层、录屏、浏览器标签、电源计划与显卡驱动。"; break;
     case 3: ex = L"有效频率 = 基准频率 × PDH % Processor Performance；加速（turbo）时会高于基准，这是正常的。"; ad = L"有效频率长期低于基准频率，通常来自功耗或温度限制、或节能降频策略。"; break;
     case 4: ex = L"功耗是 CPU 封装（Package）的实时功率。"; ad = L"接近功耗墙时频率会回落；可在 BIOS 中检查 PBO / PPT 设置与散热条件。"; break;
-    case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"温度持续高于 85 °C 会触发降频；应检查散热器安装、硅脂与风扇曲线。"; break;
-    case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"电压越高，功耗与温度越高；在 BIOS 中降压可换取温度余量，需自行验证稳定性。"; break;
+    case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"平均温度持续高于 72 °C 时建议检查散热；可通过降低电压（降压）与改善散热来降低温度。"; break;
+    case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"电压越高，功耗与温度越高；可降低电压（BIOS 负偏移），需自行验证稳定性。"; break;
     case 7: ex = L"分核占用是各核心的忙碌百分比（这里展示各核心的平均值）。"; ad = L"个别核心接近 100% 而其余核心空闲，属于单线程瓶颈，帧率受主线程限制。"; break;
     case 8: ex = L"内存占用是系统物理内存的使用比例。"; ad = L"内存占用接近上限时系统会频繁换页到磁盘，导致卡顿；可关闭后台程序或增加内存。"; break;
     default: ex = L"这份报告没有该指标的序列。"; ad = L"重新录制一份报告即可看到。"; break;
