@@ -12,3 +12,6 @@ dist/
 
 # Local logs / scratch
 *.log
+
+# Release assets are committed on purpose
+!release/*.exe
