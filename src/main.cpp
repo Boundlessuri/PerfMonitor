@@ -46,6 +46,7 @@ static RECT g_repCardRects[9]{};
 static RECT g_repBackRect{};
 static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
+static RECT g_repReplay{};
 static POINT g_mousePos{};
 static RECT g_detPlot{};
 static const std::vector<float>* g_detSer = nullptr;
@@ -613,6 +614,9 @@ static void DrawReportCores(HDC dc, RECT rp, double now) {
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
     FillRound(dc, g_repBackRect, C_BG, C_BORDER, 8);
     TextBox(dc, g_repBackRect, L"← 返回报告", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repReplay = RECT{ rp.right - 176, rp.top + 10, rp.right - 84, rp.top + 36 };
+    FillRound(dc, g_repReplay, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repReplay, L"重播动效", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     TextAt(dc, rp.left + 136, rp.top + 12, L"报告 / 分核占用", C_MUTED, g_fSmall);
     TextAt(dc, rp.left + 18, rp.top + 46, L"分核占用 · 各核心", C_TEXT, g_fH1);
     { int bn = (int)d.coreSeries.size(); double tot = 0; int busiest = -1, idlest = -1; double bv = -1, lv = 1e9; int samples = 0;
@@ -684,6 +688,9 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
     FillRound(dc, g_repBackRect, C_BG, C_BORDER, 8);
     TextBox(dc, g_repBackRect, L"← 返回报告", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repReplay = RECT{ rp.right - 176, rp.top + 10, rp.right - 84, rp.top + 36 };
+    FillRound(dc, g_repReplay, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repReplay, L"重播动效", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     wchar_t crumb[200]; swprintf_s(crumb, L"报告 / %s", name);
     TextAt(dc, rp.left + 136, rp.top + 12, crumb, C_MUTED, g_fSmall);
     TextAt(dc, rp.left + 18, rp.top + 46, name, C_TEXT, g_fH1);
@@ -872,6 +879,9 @@ static void DrawReports(HDC dc, RECT body, double now) {
     RECT tag{ rp.right - 76, rp.top + 14, rp.right - 16, rp.top + 36 };
     FillRound(dc, tag, RGB(232, 245, 233), RGB(200, 230, 201), 8);
     TextBox(dc, tag, L"已完成", RGB(46, 125, 50), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repReplay = RECT{ rp.right - 176, rp.top + 12, rp.right - 84, rp.top + 36 };
+    FillRound(dc, g_repReplay, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repReplay, L"重播动效", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     double tAvg = 0, tP99 = 0, tMx = 0;
     VecStats(d.tempSeries, tAvg, tP99, tMx);
@@ -1306,7 +1316,7 @@ static const wchar_t* kTourDescs[6] = {
     L"绿色状态表示正在自动采集；需要停一下时按 Stop，之后用 Start 继续。",
     L"监控看实时曲线，处理器选择要观察的 CPU 和核心，报告把历史数据整理成结果与建议。",
     L"左侧挑选处理器，右侧勾选真正想监控的核心；监控页的曲线与统计会同步更新。",
-    L"点开左侧任意一条历史报告，右侧会给出逐项指标、迷你曲线和结论与建议。",
+    L"点开任意一条历史报告，右侧是逐项指标、迷你曲线和结论与建议；点任意一项能展开详情，分核占用里还能逐个核心查看。",
 };
 
 static bool TourTargetRect(const RECT& rc, int step, RECT& out) {
@@ -1528,6 +1538,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
         }
     }
     if (g_st.page == 2) {
+        if (PtInRect(&g_repReplay, pt)) { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
         for (size_t i = 0; i < g_repRects.size(); ++i) {
             if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
