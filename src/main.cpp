@@ -47,6 +47,8 @@ static RECT g_repBackRect{};
 static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
 static RECT g_repReplay{};
+static int g_repScroll = 0;
+static RECT g_repExportBtn{}, g_repDelBtn{};
 static std::vector<RECT> g_confRects;
 static std::vector<std::wstring> g_confPaths;
 static bool g_cardOn[10] = { true, true, true, false, false, false, true, false, true, true };
@@ -733,6 +735,12 @@ static void DrawReportCores(HDC dc, RECT rp, double now) {
     g_repReplay = RECT{ rp.right - 176, rp.top + 10, rp.right - 84, rp.top + 36 };
     FillRound(dc, g_repReplay, C_BG, C_BORDER, 8);
     TextBox(dc, g_repReplay, L"重播动效", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repExportBtn = RECT{ rp.right - 352, rp.top + 12, rp.right - 280, rp.top + 36 };
+    FillRound(dc, g_repExportBtn, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repExportBtn, L"导出", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repDelBtn = RECT{ rp.right - 274, rp.top + 12, rp.right - 202, rp.top + 36 };
+    FillRound(dc, g_repDelBtn, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repDelBtn, L"删除", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     TextAt(dc, rp.left + 136, rp.top + 12, L"报告 / 分核占用", C_MUTED, g_fSmall);
     TextAt(dc, rp.left + 18, rp.top + 46, L"分核占用 · 各核心", C_TEXT, g_fH1);
     { int bn = (int)d.coreSeries.size(); double tot = 0; int busiest = -1, idlest = -1; double bv = -1, lv = 1e9; int samples = 0;
@@ -955,7 +963,9 @@ static void DrawReports(HDC dc, RECT body, double now) {
         RECT tr{ lp.left + 16, lp.top + 90, lp.right - 16, lp.top + 150 };
         TextBox(dc, tr, L"还没有报告。\n点 Start 记录，Stop 结束并保存到这里。", C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
     }
-    for (size_t i = 0; i < g_st.reports.size(); ++i) {
+    if (g_repScroll > (int)g_st.reports.size() - 1) g_repScroll = (int)g_st.reports.size() - 1;
+    if (g_repScroll < 0) g_repScroll = 0;
+    for (size_t i = (size_t)g_repScroll; i < g_st.reports.size(); ++i) {
         std::wstring grp = g_st.reports[i].name.substr(0, 10);
         if (grp != lastGroup) {
             if (y + 24 > lp.bottom - 8) break;
@@ -1681,8 +1691,21 @@ static void HandleClick(HWND hwnd, int x, int y) {
     }
     if (g_st.page == 2) {
         if (PtInRect(&g_repReplay, pt)) { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (PtInRect(&g_repExportBtn, pt) && g_st.detail.loaded) {
+            const ReportDetail& d = g_st.detail; std::wstring base = d.s.name; for (auto& ch : base) if (ch == L' ' || ch == L':') ch = L'-';
+            std::wstring outp = ReportDir() + L"\\export_" + base + L".csv";
+            FILE* cf = nullptr; if (_wfopen_s(&cf, outp.c_str(), L"w, ccs=UTF-8") == 0 && cf) {
+                fwprintf(cf, L"metric,t_rel_s,value\n");
+                auto dumpCsv = [&](const wchar_t* nm, const std::vector<float>& v) { if (v.size() < 2) return; for (size_t i = 0; i < v.size(); ++i) { double tt = -(double)(v.size() - 1 - i) * (d.s.duration / (double)(v.size() - 1)); fwprintf(cf, L"%s,%.3f,%.5f\n", nm, tt, (double)v[i]); } };
+                dumpCsv(L"ipc", d.ipcSeries); dumpCsv(L"l3_miss_pct", d.l3Series); dumpCsv(L"eff_mhz", d.effSeries); dumpCsv(L"power_w", d.powerSeries); dumpCsv(L"temp_c", d.tempSeries); dumpCsv(L"vid_v", d.vidSeries); dumpCsv(L"frame_ms", d.frameSeries);
+                fclose(cf);
+            }
+            g_st.statusDetail = L"已导出 CSV：" + outp; InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (PtInRect(&g_repDelBtn, pt) && g_st.detail.loaded) {
+            std::wstring fpath = g_st.detail.s.file; if (GetFileAttributesW(fpath.c_str()) == INVALID_FILE_ATTRIBUTES) fpath = ReportDir() + L"\\" + g_st.detail.s.file;
+            DeleteFileW(fpath.c_str()); LoadReports(); g_st.selReport = 0; g_repDetail = -1; g_repCoreSel = -1; if (!g_st.reports.empty()) LoadReportDetail(0); g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
         for (size_t i = 0; i < g_repRects.size(); ++i) {
-            if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_repRects[i], pt)) { int ri = g_repScroll + (int)i; g_st.selReport = ri; LoadReportDetail(ri); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
         if (g_repDetail >= 0) {
             if (PtInRect(&g_repBackRect, pt)) {
@@ -2010,6 +2033,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == 'S') { if (g_recording) StopCollection(); else StartCollection(); }
         else if (wp == 'R') { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == VK_ESCAPE) { if (g_cardPanel) g_cardPanel = false; else if (g_repDetail >= 0) { if (g_repDetail == 7 && g_repCoreSel >= 0) g_repCoreSel = -1; else { g_repDetail = -1; g_repCoreSel = -1; } g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); } InvalidateRect(hwnd, nullptr, FALSE); }
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        if (g_st.page == 2 && g_repDetail < 0) { short dlt = (short)HIWORD(wp); g_repScroll -= (dlt > 0 ? 1 : -1) * 2; if (g_repScroll < 0) g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     }
     case WM_MOUSEMOVE: {
