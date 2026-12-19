@@ -451,6 +451,11 @@ static void SaveReport(double fromT) {
     dump(L"series_power", g_st.power);
     dump(L"series_temp", g_st.temp);
     dump(L"series_vid", g_st.vid);
+    dump(L"series_mem", g_st.memPct);
+    for (size_t ci = 0; ci < g_st.util.size() && ci < 64; ++ci) {
+        wchar_t kk[32]; swprintf_s(kk, L"series_core%zu", ci);
+        dump(kk, g_st.util[ci]);
+    }
 
     fclose(f);
 }
@@ -530,6 +535,14 @@ static void LoadReportDetail(int idx) {
         else if (k == L"series_power") parseSeries(g_st.detail.powerSeries);
         else if (k == L"series_temp") parseSeries(g_st.detail.tempSeries);
         else if (k == L"series_vid") parseSeries(g_st.detail.vidSeries);
+        else if (k == L"series_mem") parseSeries(g_st.detail.memSeries);
+        else if (k.rfind(L"series_core", 0) == 0 && k.size() > 11) {
+            int ci = _wtoi(k.c_str() + 11);
+            if (ci >= 0 && ci < 64) {
+                if ((int)g_st.detail.coreSeries.size() <= ci) g_st.detail.coreSeries.resize(ci + 1);
+                parseSeries(g_st.detail.coreSeries[ci]);
+            }
+        }
     }
     fclose(f);
     g_st.detail.loaded = true;
@@ -591,6 +604,7 @@ static void VecStats(const std::vector<float>& v, double& avg, double& p99, doub
 static void DrawReportDetail(HDC dc, RECT rp, double now) {
     const ReportDetail& d = g_st.detail;
     int idx = g_repDetail;
+    static std::vector<float> s_coreAvg;
     const std::vector<float>* ser = nullptr;
     const wchar_t* name = L"";
     const wchar_t* unit = L"";
@@ -603,6 +617,14 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     case 4: name = L"功耗"; ser = &d.powerSeries; dec = 1; col = C_PURPLE; unit = L" W"; break;
     case 5: name = L"温度"; ser = &d.tempSeries; dec = 1; col = C_RED; unit = L" °C"; break;
     case 6: name = L"VID 电压"; ser = &d.vidSeries; dec = 3; col = C_YELLOW; unit = L" V"; break;
+    case 7: {
+        s_coreAvg.clear();
+        size_t nn = 0; for (auto& cs : d.coreSeries) if (cs.size() > nn) nn = cs.size();
+        s_coreAvg.assign(nn, 0.0f);
+        for (size_t i = 0; i < nn; ++i) { float sum = 0; int cnt = 0; for (auto& cs : d.coreSeries) if (i < cs.size()) { sum += cs[i]; ++cnt; } s_coreAvg[i] = cnt ? sum / cnt : 0.0f; }
+        name = L"分核占用（各核心平均）"; ser = &s_coreAvg; dec = 1; col = C_CYAN; unit = L" %"; break;
+    }
+    case 8: name = L"内存占用"; ser = &d.memSeries; dec = 1; col = C_PURPLE; unit = L" %"; break;
     default: name = L"该指标暂无数据"; break;
     }
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
@@ -709,6 +731,8 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     case 4: ex = L"功耗是 CPU 封装（Package）的实时功率。"; ad = L"贴近功耗墙时频率会回落；可检查 BIOS 的 PBO / PPT 设置与散热。"; break;
     case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"持续高于 85°C 会触发降频：检查散热器安装、硅脂与风扇曲线。"; break;
     case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"电压越高功耗温度越大；可在 BIOS 里小幅降压换取温度余量（需自行测试稳定）。"; break;
+    case 7: ex = L"分核占用是各核心的忙碌百分比（这里展示各核心的平均值）。"; ad = L"若个别核心接近 100%、其它核心空闲，说明是单线程瓶颈，游戏帧率被主线程限制。"; break;
+    case 8: ex = L"内存占用是系统物理内存的使用比例。"; ad = L"接近占满时系统会频繁换页到硬盘，造成卡顿：关掉多余后台程序或加内存。"; break;
     default: ex = L"这份报告没有该指标的序列。"; ad = L"重新录制一份报告即可看到。"; break;
     }
     int by = ch.bottom + 12;
@@ -803,6 +827,14 @@ static void DrawReports(HDC dc, RECT body, double now) {
         { L"分核占用", nullptr, 1, C_CYAN, L" %" },
         { L"内存占用", nullptr, 1, C_MUTED, L" %" },
     };
+    std::vector<float> coreAvg;
+    if (!d.coreSeries.empty()) {
+        size_t nn = 0; for (auto& cs : d.coreSeries) if (cs.size() > nn) nn = cs.size();
+        coreAvg.assign(nn, 0.0f);
+        for (size_t i = 0; i < nn; ++i) { float sum = 0; int cnt = 0; for (auto& cs : d.coreSeries) if (i < cs.size()) { sum += cs[i]; ++cnt; } coreAvg[i] = cnt ? sum / cnt : 0.0f; }
+        mc[7].ser = &coreAvg;
+    }
+    if (!d.memSeries.empty()) mc[8].ser = &d.memSeries;
     int mw = (rp.right - rp.left - 36 - 20) / 3;
     int mh = 108, gx = 10, gy = 10;
     int mtop = rp.top + 140;
