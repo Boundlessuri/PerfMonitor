@@ -353,14 +353,14 @@ static void DrawMonitor(HDC dc, RECT body, double now) {
     {
         Stats s = CalcStats(g_st.temp, now, kWin);
         bool ok = !g_st.temp.Empty();
-        swprintf_s(val, ok ? L"%.1f °C" : L"不可用");
+        swprintf_s(val, ok ? L"%.1f °C" : L"不可用", g_st.temp.Last());
         swprintf_s(sub, ok ? L"avg %.1f  p99 %.1f  max %.1f" : L"本机无温度传感器接口", s.avg, s.p99, s.mx);
         DrawChartCard(dc, cell(0, 3), L"温度 (°C)", val, sub, g_st.temp, now, C_RED, 0, true, 1, L"");
     }
     {
         Stats s = CalcStats(g_st.vid, now, kWin);
         bool ok = !g_st.vid.Empty();
-        swprintf_s(val, ok ? L"%.3f V" : L"不可用");
+        swprintf_s(val, ok ? L"%.3f V" : L"不可用", g_st.vid.Last());
         swprintf_s(sub, ok ? L"avg %.3f  p99 %.3f  max %.3f" : L"需要 SVI2 传感器驱动", s.avg, s.p99, s.mx);
         DrawChartCard(dc, cell(1, 3), L"VID 电压 (V)", val, sub, g_st.vid, now, C_YELLOW, 0, true, 3, L"");
     }

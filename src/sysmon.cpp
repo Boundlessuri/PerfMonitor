@@ -41,6 +41,79 @@ void SysMon::MeasureTsc() {
     }
 }
 
+// ---------------- AMD CPU temperature via SMN (inpoutx64 + MMCONFIG) ----------------
+// SMN index/data live in PCI config space of D0F0 (bus 0, dev 0, fn 0): 0x60/0x64.
+// Register 0x00059800 = THM_TCON_CUR_TMP, same formula as Linux k10temp:
+//   temp = ((v >> 21) & 0x7FF) * 0.125  ; if (bit19 set || TJ_SEL==3) temp -= 49
+typedef LPVOID(__stdcall* MapPhysToLinFn)(LPVOID, DWORD, PHANDLE);
+typedef BOOL(__stdcall* UnmapPhysToMemFn)(HANDLE, LPVOID);
+
+static BYTE* g_ecfg = nullptr;
+static HANDLE g_inpHandle = nullptr;
+static UnmapPhysToMemFn g_unmap = nullptr;
+
+static void AmdSmnClose() {
+    if (g_ecfg && g_unmap && g_inpHandle) g_unmap(g_inpHandle, g_ecfg);
+    g_ecfg = nullptr; g_inpHandle = nullptr;
+}
+
+static ULONGLONG AmdMcfgBase() {
+    DWORD sz = GetSystemFirmwareTable('ACPI', 'GFCM', nullptr, 0);
+    if (!sz) return 0;
+    std::vector<BYTE> buf(sz);
+    if (!GetSystemFirmwareTable('ACPI', 'GFCM', buf.data(), sz)) return 0;
+    for (DWORD i = 0; i + 48 <= sz; ++i) {
+        if (buf[i] == 'M' && buf[i + 1] == 'C' && buf[i + 2] == 'F' && buf[i + 3] == 'G') {
+            ULONGLONG base = *(ULONGLONG*)(buf.data() + i + 44);
+            if (base >= 0x10000000ULL && base < 0x100000000ULL) return base;
+        }
+    }
+    return 0;
+}
+
+static bool AmdSmnOpen() {
+    if (g_ecfg) return true;
+    const wchar_t* cands[] = {
+        L"inpoutx64.dll",
+        L"C:\\Program Files\\OpenRGB Windows 64-bit\\inpoutx64.dll",
+        L"C:\\Program Files (x86)\\OpenRGB Windows 64-bit\\inpoutx64.dll",
+    };
+    HMODULE h = nullptr;
+    for (auto c : cands) { h = LoadLibraryW(c); if (h) break; }
+    if (!h) return false;
+    MapPhysToLinFn map = (MapPhysToLinFn)GetProcAddress(h, "MapPhysToLin");
+    g_unmap = (UnmapPhysToMemFn)GetProcAddress(h, "UnmapPhysicalMemory");
+    if (!map || !g_unmap) return false;
+    ULONGLONG base = AmdMcfgBase();
+    if (!base) base = 0xF0000000ULL;
+    HANDLE hm = nullptr;
+    g_ecfg = (BYTE*)map((LPVOID)base, 0x1000000, &hm);
+    if (!g_ecfg) return false;
+    g_inpHandle = hm;
+    return true;
+}
+
+static ULONG AmdEcRead(ULONG dev, ULONG fn, ULONG reg) {
+    return *(volatile ULONG*)(g_ecfg + ((dev << 15) | (fn << 12) | (reg & 0xFFC)));
+}
+static void AmdEcWrite(ULONG dev, ULONG fn, ULONG reg, ULONG v) {
+    *(volatile ULONG*)(g_ecfg + ((dev << 15) | (fn << 12) | (reg & 0xFFC))) = v;
+}
+static ULONG AmdSmnRead(ULONG addr) {
+    AmdEcWrite(0, 0, 0x60, addr);
+    return AmdEcRead(0, 0, 0x64);
+}
+
+static bool AmdCpuTemp(double& out) {
+    if (!AmdSmnOpen()) return false;
+    ULONG v = AmdSmnRead(0x00059800u);
+    if (v == 0 || v == 0xFFFFFFFF) return false;
+    double t = (double)((v >> 21) & 0x7FF) * 0.125;
+    if ((v & 0x80000u) || ((v & 0x30000u) == 0x30000u)) t -= 49.0;
+    if (t > -30.0 && t < 150.0) { out = t; return true; }
+    return false;
+}
+
 bool SysMon::Init() {
     MeasureTsc();
 
@@ -97,6 +170,7 @@ bool SysMon::Sample(SysMetrics& out) {
         }
     }
 
+    if (!out.hasTemp) { double t; if (AmdCpuTemp(t)) { out.tempC = t; out.hasTemp = true; } }
     out.effMHz = out.baseMHz * (out.perfPct / 100.0);
     return true;
 }
