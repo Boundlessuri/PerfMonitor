@@ -1,0 +1,21 @@
+#include <winver.h>
+101 RCDATA "PerfMonitor.exe"
+102 RCDATA "uprof_zen2_0x71.conf"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "FileDescription", "PerfMonitor Setup"
+      VALUE "ProductName", "PerfMonitor"
+      VALUE "FileVersion", "1.0.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END
