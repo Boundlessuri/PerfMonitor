@@ -1332,6 +1332,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         g_st.status = L"Idle";
         g_st.statusDetail = L"选择目标后点 Start。";
+        { wchar_t mp2[MAX_PATH] = { 0 }; GetModuleFileNameW(nullptr, mp2, MAX_PATH); bool na = false; for (const wchar_t* pp = mp2; *pp; ++pp) if (*pp >= 128) { na = true; break; } if (na) g_st.statusDetail = L"⚠ 程序在含中文的路径下：uProf 无法生成报告。请把整个文件夹移到纯英文路径（如 C:\\PerfMonitor）再运行。"; }
         SetTimer(hwnd, 2, 1000, nullptr);
         SetTimer(hwnd, 3, 500, nullptr);
         return 0;

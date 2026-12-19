@@ -47,6 +47,12 @@ static std::wstring WorkRoot() {
         cand.push_back(std::wstring(buf) + L"\\PerfMonitor");
     if (GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH) && buf[0])
         cand.push_back(std::wstring(buf) + L"\\AppData\\Local\\PerfMonitor");
+    if (GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH) && buf[0]) {
+        cand.push_back(std::wstring(buf) + L"\\Desktop\\PerfMonitor");
+        cand.push_back(std::wstring(buf) + L"\\PerfMonitor");
+        cand.push_back(std::wstring(buf) + L"\\Downloads\\PerfMonitor");
+    }
+
     {
         HANDLE hTok = nullptr;
         if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) {
@@ -470,7 +476,13 @@ bool UProfCollector::LaunchRound() {
     std::wstring dir = name;
     // uProf mangles non-ASCII absolute paths, so hand it RELATIVE ASCII names and
     // set its working directory to the (possibly non-ASCII) work root instead.
-    std::wstring rel = L"round_" + std::to_wstring(roundCounter_);
+    std::wstring relBase = outputDir_;
+    {
+        std::wstring wr = WorkRoot();
+        if (relBase.size() > wr.size() && relBase.compare(0, wr.size(), wr) == 0 && (relBase[wr.size()] == L'\\' || relBase[wr.size()] == L'/'))
+            relBase = relBase.substr(wr.size() + 1);
+    }
+    std::wstring rel = relBase + L"\\round_" + std::to_wstring(roundCounter_);
     const wchar_t* confName = wcsrchr(conf.c_str(), L'\\'); confName = confName ? confName + 1 : conf.c_str();
 
     // -A core yields the per-core blocks; -c must NOT be combined with -p
