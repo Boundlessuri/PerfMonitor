@@ -58,6 +58,8 @@ static std::vector<std::wstring> g_favs;
 static RECT g_repExportBtn{}, g_repDelBtn{};
 static RECT g_repCmpBtn{}, g_repBulkBtn{};
 static int g_repCompare = 0; static int g_repCmpB = -1;
+static ReportDetail g_cmpA;
+static RECT g_repMdBtn{}, g_repPdfBtn{}, g_repSwapBtn{};
 static bool g_bulkMode = false; static std::vector<char> g_bulkSel;
 static std::vector<RECT> g_confRects;
 static std::vector<std::wstring> g_confPaths;
@@ -972,49 +974,136 @@ static bool IsFav(const std::wstring& f) { for (auto& x : g_favs) if (x == f) re
 static void SaveFavs() { wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH); std::wstring dir = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(dir.c_str(), nullptr); FILE* f = nullptr; if (_wfopen_s(&f, (dir + L"\\favorites.txt").c_str(), L"w, ccs=UTF-8") == 0 && f) { for (auto& x : g_favs) fwprintf(f, L"%s\n", x.c_str()); fclose(f); } }
 static void DrawCompare(HDC dc, RECT rp, double now) {
     (void)now;
-    const ReportSummary& a = g_st.detail.s;
+    if (!g_cmpA.loaded) g_cmpA = g_st.detail;
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
     FillRound(dc, g_repBackRect, C_BG, C_BORDER, 8);
     TextBox(dc, g_repBackRect, L"← 返回报告", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     TextAt(dc, rp.left + 136, rp.top + 12, L"报告 / 对比", C_MUTED, g_fSmall);
-    TextAt(dc, rp.left + 18, rp.top + 46, L"两份报告对比", C_TEXT, g_fH1);
-    TextAt(dc, rp.left + 18, rp.top + 78, (L"A：" + a.name).c_str(), C_MUTED, g_fSmall);
-    if (g_repCmpB < 0 || g_repCmpB >= (int)g_st.reports.size()) { TextAt(dc, rp.left + 18, rp.top + 102, L"B：（点击左侧另一份报告选择对比对象）", C_MUTED, g_fSmall); return; }
-    const ReportSummary& b = g_st.reports[g_repCmpB];
-    TextAt(dc, rp.left + 18, rp.top + 102, (L"B：" + b.name).c_str(), C_MUTED, g_fSmall);
-    struct CR { const wchar_t* n; double av; double bv; int dec; };
-    CR rows[] = {
-        { L"平均 IPC", a.ipcAvg, b.ipcAvg, 3 },
-        { L"L3 缺失率 (%)", a.l3Avg, b.l3Avg, 2 },
-        { L"平均有效频率 (MHz)", a.effAvg, b.effAvg, 0 },
-        { L"平均功耗 (W)", a.powerAvg, b.powerAvg, 1 },
-        { L"平均温度 (°C)", a.tempAvg, b.tempAvg, 1 },
-        { L"平均 VID (V)", a.vidAvg, b.vidAvg, 3 },
-        { L"帧时间 平均 (ms)", a.frameAvg, b.frameAvg, 2 },
-        { L"帧时间 p99 (ms)", a.frameP99, b.frameP99, 2 },
-        { L"帧时间 最大 (ms)", a.frameMax, b.frameMax, 2 },
-        { L"样本数", (double)a.samples, (double)b.samples, 0 },
-        { L"时长 (s)", a.duration, b.duration, 1 },
+    bool hasB = (g_repCmpB >= 0 && g_repCmpB < (int)g_st.reports.size() && g_st.detail.loaded && g_repCmpB != g_st.selReport);
+    int innerL = rp.left + 14, innerR = rp.right - 14, innerT = rp.top + 46, innerB = rp.bottom - 12;
+    int innerW = innerR - innerL, innerH = innerB - innerT;
+    int rightW = innerW * 34 / 100; if (rightW < 250) rightW = 250;
+    int leftW = innerW - rightW - 12;
+    RECT L{ innerL, innerT, innerL + leftW, innerB };
+    FillRound(dc, L, C_CARD, C_BORDER, 12);
+    TextAt(dc, L.left + 16, L.top + 10, L"A/B 报告对比", C_TEXT, g_fH1);
+    g_repSwapBtn = RECT{ L.right - 104, L.top + 12, L.right - 14, L.top + 34 };
+    FillRound(dc, g_repSwapBtn, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repSwapBtn, L"互换 A / B", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    std::wstring asub = g_cmpA.loaded ? g_cmpA.s.name : L"";
+    TextAt(dc, L.left + 16, L.top + 34, (L"A · " + asub + (hasB ? (L"   /   B · " + g_st.detail.s.name) : L"")).c_str(), C_MUTED, g_fTiny);
+    if (!hasB) {
+        RECT tr{ L.left + 16, L.top + 90, L.right - 16, L.top + 140 };
+        TextBox(dc, tr, L"点击左侧另一份报告选择对比对象（B）。", C_MUTED, g_fBody, DT_LEFT | DT_WORDBREAK);
+        return;
+    }
+    const ReportSummary& a = g_cmpA.s;
+    const ReportSummary& b = g_st.detail.s;
+    // legend
+    { int ly = L.top + 58; FillRound(dc, RECT{ L.left + 16, ly + 5, L.left + 28, ly + 9 }, RGB(94, 106, 210), RGB(94, 106, 210), 2); TextBox(dc, RECT{ L.left + 34, ly - 2, L.left + 320, ly + 18 }, (L"A · " + a.name).c_str(), C_TEXT, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX); }
+    { int ly = L.top + 76; FillRound(dc, RECT{ L.left + 16, ly + 5, L.left + 28, ly + 9 }, RGB(31, 164, 154), RGB(31, 164, 154), 2); TextBox(dc, RECT{ L.left + 34, ly - 2, L.left + 320, ly + 18 }, (L"B · " + b.name).c_str(), C_TEXT, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX); }
+    const std::vector<float>* sa = nullptr; const std::vector<float>* sb = nullptr; const wchar_t* sm = L"";
+    if (g_cmpA.frameSeries.size() >= 2 && g_st.detail.frameSeries.size() >= 2) { sa = &g_cmpA.frameSeries; sb = &g_st.detail.frameSeries; sm = L"帧时间 (ms)"; }
+    else if (g_cmpA.ipcSeries.size() >= 2 && g_st.detail.ipcSeries.size() >= 2) { sa = &g_cmpA.ipcSeries; sb = &g_st.detail.ipcSeries; sm = L"IPC"; }
+    RECT plot{ L.left + 16, L.top + 124, L.right - 16, L.bottom - 160 };
+    if (plot.bottom > plot.top + 40) {
+        if (!sa || !sb) {
+            TextBox(dc, plot, L"两份报告没有可对比的时间序列。", C_MUTED, g_fBody, DT_LEFT | DT_WORDBREAK);
+        } else {
+            double mx = 0; for (float f : *sa) if (f > mx) mx = f; for (float f : *sb) if (f > mx) mx = f; if (mx <= 0) mx = 1.0;
+            HPEN gpen = CreatePen(PS_SOLID, 1, RGB(232, 234, 240)); HGDIOBJ og = SelectObject(dc, gpen);
+            for (int k = 0; k <= 3; ++k) { int y = plot.bottom - k * (plot.bottom - plot.top) / 3; MoveToEx(dc, plot.left, y, nullptr); LineTo(dc, plot.right, y); }
+            SelectObject(dc, og); DeleteObject(gpen);
+            auto line = [&](const std::vector<float>& v, COLORREF col) {
+                HPEN pen = CreatePen(PS_SOLID, 2, col); HGDIOBJ op = SelectObject(dc, pen);
+                for (size_t i = 0; i < v.size(); ++i) { int x = plot.left + (int)((double)i / (double)(v.size() - 1) * (plot.right - plot.left)); int y = plot.bottom - (int)((double)v[i] / mx * (plot.bottom - plot.top)); if (i == 0) MoveToEx(dc, x, y, nullptr); else LineTo(dc, x, y); }
+                SelectObject(dc, op); DeleteObject(pen);
+            };
+            line(*sa, RGB(94, 106, 210));
+            line(*sb, RGB(31, 164, 154));
+            TextAt(dc, plot.left, plot.top - 16, sm, C_MUTED, g_fTiny);
+            double dur = a.duration > b.duration ? a.duration : b.duration; if (dur <= 0) dur = 1;
+            for (int k = 0; k <= 4; ++k) { int sec = (int)(dur * k / 4.0); wchar_t lb[16]; swprintf_s(lb, L"%02d:%02d", sec / 60, sec % 60); int x = plot.left + k * (plot.right - plot.left) / 4 - (k == 4 ? 34 : (k == 0 ? 0 : 14)); TextAt(dc, x, plot.bottom + 4, lb, C_MUTED, g_fTiny); }
+        }
+    }
+    // delta tiles
+    int tileW = (L.right - L.left - 32 - 16) / 3;
+    auto tile = [&](int i, const wchar_t* label, const std::wstring& val, COLORREF vc, const std::wstring& sub) {
+        int x = L.left + 16 + i * (tileW + 8);
+        RECT tr{ x, L.bottom - 144, x + tileW, L.bottom - 12 };
+        FillRound(dc, tr, C_BG, C_BORDER, 10);
+        TextAt(dc, tr.left + 12, tr.top + 8, label, C_MUTED, g_fTiny);
+        TextAt(dc, tr.left + 12, tr.top + 26, val.c_str(), vc, g_fH1);
+        TextBox(dc, RECT{ tr.left + 12, tr.top + 64, tr.right - 8, tr.top + 84 }, sub.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     };
-    int y = rp.top + 140;
-    TextAt(dc, rp.left + 24, y, L"指标", C_MUTED, g_fTiny);
-    TextAt(dc, rp.left + 300, y, L"A", C_MUTED, g_fTiny);
-    TextAt(dc, rp.left + 430, y, L"B", C_MUTED, g_fTiny);
-    TextAt(dc, rp.left + 560, y, L"Δ (B − A)", C_MUTED, g_fTiny);
-    y += 24;
-    for (auto& rr : rows) {
-        if (y + 30 > rp.bottom - 12) break;
-        FillRound(dc, RECT{ rp.left + 14, y - 4, rp.right - 14, y + 26 }, C_BG, C_BORDER, 8);
-        TextAt(dc, rp.left + 24, y, rr.n, C_TEXT, g_fSmall);
-        wchar_t ba[40], bb[40], dd[64];
-        swprintf_s(ba, L"%.*f", rr.dec, rr.av);
-        swprintf_s(bb, L"%.*f", rr.dec, rr.bv);
-        double dl = rr.bv - rr.av; double pc = rr.av != 0 ? dl / rr.av * 100.0 : 0.0;
-        swprintf_s(dd, L"%+.*f (%+.1f%%)", rr.dec, dl, pc);
-        TextAt(dc, rp.left + 300, y, ba, C_TEXT, g_fSmall);
-        TextAt(dc, rp.left + 430, y, bb, C_TEXT, g_fSmall);
-        TextAt(dc, rp.left + 560, y, dd, (dl >= 0 ? C_GREEN : C_RED), g_fSmall);
-        y += 34;
+    { wchar_t v[48], sub[96];
+      if (a.frameP99 > 0 && b.frameP99 > 0) { double dl = (b.frameP99 - a.frameP99) / a.frameP99 * 100.0; swprintf_s(v, L"%+.1f%%", dl); swprintf_s(sub, L"%.1f ms → %.1f ms", a.frameP99, b.frameP99); tile(0, L"帧时间 p99", v, dl <= 0 ? C_GREEN : C_RED, sub); }
+      else tile(0, L"帧时间 p99", L"—", C_MUTED, L"");
+      if (a.effAvg > 0 && b.effAvg > 0) { swprintf_s(v, L"%+.0f MHz", b.effAvg - a.effAvg); swprintf_s(sub, L"%.0f → %.0f MHz", a.effAvg, b.effAvg); tile(1, L"平均有效频率", v, C_TEXT, sub); }
+      else tile(1, L"平均有效频率", L"—", C_MUTED, L"");
+      if (a.tempAvg > 0 && b.tempAvg > 0) { double dt = b.tempAvg - a.tempAvg; swprintf_s(v, L"%+.1f °C", dt); swprintf_s(sub, L"%.1f → %.1f °C", a.tempAvg, b.tempAvg); tile(2, L"最高温度", v, dt > 0 ? C_RED : C_GREEN, sub); }
+      else tile(2, L"最高温度", L"—", C_MUTED, L"");
+    }
+    // right column
+    int rx = innerL + leftW + 12;
+    RECT R1{ rx, innerT, innerR, innerT + innerH * 46 / 100 };
+    FillRound(dc, R1, C_CARD, C_BORDER, 12);
+    TextAt(dc, R1.left + 14, R1.top + 8, L"导出与分享", C_TEXT, g_fBody);
+    TextAt(dc, R1.left + 14, R1.top + 30, L"当前对比结果", C_MUTED, g_fTiny);
+    { RECT ch{ R1.right - 106, R1.top + 10, R1.right - 12, R1.top + 30 }; FillRound(dc, ch, C_BG, C_BORDER, 10); TextBox(dc, ch, L"Markdown", C_MUTED, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+    RECT sheet{ R1.left + 14, R1.top + 50, R1.left + (R1.right - R1.left) * 42 / 100, R1.bottom - 10 };
+    if (sheet.bottom > sheet.top + 30) {
+        FillRound(dc, sheet, C_BG, C_BORDER, 8);
+        std::wstring dn = a.name + L".md";
+        TextBox(dc, RECT{ sheet.left + 8, sheet.top + 4, sheet.right - 8, sheet.top + 22 }, dn.c_str(), C_TEXT, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        for (int k = 0; k < 5; ++k) { int yy = sheet.top + 30 + k * 11; if (yy + 4 > sheet.bottom) break; int lw = (sheet.right - sheet.left - 24) * (k == 0 ? 42 : (k == 1 ? 88 : (k == 2 ? 70 : (k == 3 ? 80 : 50)))) / 100; COLORREF lc = k == 0 ? C_ACCENT : RGB(210, 214, 224); FillRound(dc, RECT{ sheet.left + 12, yy, sheet.left + 12 + lw, yy + 3 }, lc, lc, 1); }
+    }
+    int exL = sheet.right + 10, exR = R1.right - 12, ey = R1.top + 50;
+    g_repMdBtn = RECT{ exL, ey, exR, ey + 42 };
+    if (g_repMdBtn.bottom < R1.bottom - 6) {
+        FillRound(dc, g_repMdBtn, C_BG, C_BORDER, 10);
+        FillRound(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, RGB(236, 238, 252), RGB(236, 238, 252), 6);
+        TextBox(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, L"MD", RGB(94, 106, 210), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        TextAt(dc, exL + 46, ey + 5, L"Markdown 导出", C_TEXT, g_fSmall);
+        TextAt(dc, exL + 46, ey + 23, L"写入 reports\\export_*.md", C_MUTED, g_fTiny);
+    } else g_repMdBtn = RECT{ 0, 0, 0, 0 };
+    ey += 48;
+    g_repPdfBtn = RECT{ exL, ey, exR, ey + 42 };
+    if (g_repPdfBtn.bottom < R1.bottom - 6) {
+        FillRound(dc, g_repPdfBtn, C_BG, C_BORDER, 10);
+        FillRound(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, RGB(253, 238, 239), RGB(253, 238, 239), 6);
+        TextBox(dc, RECT{ exL + 8, ey + 9, exL + 38, ey + 33 }, L"PDF", RGB(185, 83, 93), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        TextAt(dc, exL + 46, ey + 5, L"打印为 PDF", C_TEXT, g_fSmall);
+        TextAt(dc, exL + 46, ey + 23, L"未实现（仅 Markdown / CSV）", C_MUTED, g_fTiny);
+    } else g_repPdfBtn = RECT{ 0, 0, 0, 0 };
+    RECT R2{ rx, R1.bottom + 10, innerR, innerB };
+    if (R2.bottom > R2.top + 60) {
+        FillRound(dc, R2, C_CARD, C_BORDER, 12);
+        TextAt(dc, R2.left + 14, R2.top + 8, L"数据源", C_TEXT, g_fBody);
+        TextAt(dc, R2.left + 14, R2.top + 30, L"当前实际来源", C_MUTED, g_fTiny);
+        struct SR { const wchar_t* name; const wchar_t* desc; const wchar_t* st; COLORREF sc; };
+        bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
+        COLORREF weak = RGB(150, 155, 165);
+        SR srs[6] = {
+            { L"AMD uProf PMU", L"PMU 指标", upOk ? L"已接入" : L"未找到", upOk ? C_GREEN : C_RED },
+            { L"PDH（Windows）", L"频率 · 功耗", L"已接入", C_GREEN },
+            { L"SMN + inpoutx64", L"温度 · VID", L"已接入", C_GREEN },
+            { L"DXGI ETW", L"帧时间", L"已接入", C_GREEN },
+            { L"LibreHardwareMonitor", L"JSON 快照", L"未接入", weak },
+            { L"PresentMon", L"CSV 导入", L"未接入", weak },
+        };
+        int sy = R2.top + 50;
+        for (int i = 0; i < 6; ++i) {
+            if (sy + 24 > R2.bottom - 22) break;
+            RECT sr{ R2.left + 10, sy, R2.right - 10, sy + 24 };
+            FillRound(dc, sr, C_BG, C_BORDER, 8);
+            FillRound(dc, RECT{ sr.left + 8, sy + 10, sr.left + 16, sy + 17 }, srs[i].sc, srs[i].sc, 4);
+            TextBox(dc, RECT{ sr.left + 24, sy + 4, sr.left + 148, sy + 22 }, srs[i].name, C_TEXT, g_fSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            TextBox(dc, RECT{ sr.left + 150, sy + 5, sr.right - 46, sy + 21 }, srs[i].desc, C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            TextBox(dc, RECT{ sr.right - 46, sy + 5, sr.right - 4, sy + 21 }, srs[i].st, srs[i].sc, g_fTiny, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            sy += 27;
+        }
+
     }
 }
 static void DrawReports(HDC dc, RECT body, double now) {
@@ -1097,6 +1186,15 @@ static void DrawReports(HDC dc, RECT body, double now) {
     g_repReplay = RECT{ rp.right - 176, rp.top + 12, rp.right - 84, rp.top + 36 };
     FillRound(dc, g_repReplay, C_BG, C_BORDER, 8);
     TextBox(dc, g_repReplay, L"重播动效", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repExportBtn = RECT{ rp.right - 352, rp.top + 12, rp.right - 280, rp.top + 36 };
+    FillRound(dc, g_repExportBtn, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repExportBtn, L"导出", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repDelBtn = RECT{ rp.right - 274, rp.top + 12, rp.right - 202, rp.top + 36 };
+    FillRound(dc, g_repDelBtn, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repDelBtn, L"删除", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repCmpBtn = RECT{ rp.right - 434, rp.top + 12, rp.right - 358, rp.top + 36 };
+    FillRound(dc, g_repCmpBtn, g_repCompare ? C_SELBG : C_BG, g_repCompare ? C_ACCENT : C_BORDER, 8);
+    TextBox(dc, g_repCmpBtn, L"对比", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     double tAvg = 0, tP99 = 0, tMx = 0;
     VecStats(d.tempSeries, tAvg, tP99, tMx);
@@ -1166,25 +1264,110 @@ static void DrawReports(HDC dc, RECT body, double now) {
 
     int ay = mtop + 3 * mh + 2 * gy + 10;
     RECT bot{ rp.left + 18, ay, rp.right - 18, rp.bottom - 12 };
-    if (bot.bottom > bot.top + 30) {
+    if (bot.bottom > bot.top + 60) {
         FillRound(dc, bot, C_BG, C_BORDER, 12);
-        TextAt(dc, bot.left + 16, bot.top + 10, L"结论与建议", C_TEXT, g_fBody);
-        std::vector<std::wstring> adv;
-        if (s.l3Avg >= 25.0) { wchar_t b2[240]; swprintf_s(b2, L"• 超内存：L3 缺失率平均 %.1f%% 偏高，提升内存频率/收紧时序可减少缺失。", s.l3Avg); adv.push_back(b2); }
-        if (s.effAvg > 0) { double mxEff = 0; for (float f : d.effSeries) if (f > mxEff) mxEff = f; wchar_t b2[300]; if (mxEff <= 0) mxEff = s.effAvg; int sb = AmdSpecBoostMHz(CpuNameString()); if (sb > 0) swprintf_s(b2, L"• 平均有效频率 %.0f MHz，最高 %.0f MHz；AMD 规格最高加速 %.0f MHz，可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", s.effAvg, mxEff, (double)sb, (double)sb + 200.0); else swprintf_s(b2, L"• 平均有效频率 %.0f MHz，最高 %.0f MHz；可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", s.effAvg, mxEff, mxEff + 200.0); adv.push_back(b2); }
-        if (s.hasTemp) { wchar_t b2[200]; swprintf_s(b2, L"• 平均温度 %.1f °C。", s.tempAvg); adv.push_back(b2); }
-        if (s.hasVid) { wchar_t b2[200]; swprintf_s(b2, L"• 平均 VID 电压 %.3f V。", s.vidAvg); adv.push_back(b2); }
-        if (s.hasFrame) { wchar_t b2[220]; swprintf_s(b2, L"• 帧时间 平均 %.2f ms / p99 %.2f / 最大 %.2f ms。", s.frameAvg, s.frameP99, s.frameMax); adv.push_back(b2); }
-        if (adv.empty()) adv.push_back(L"• 这份报告没有足够数据给出建议。");
-        int sy = bot.top + 40;
-        for (auto& a : adv) {
-            RECT tr{ bot.left + 16, sy, bot.right - 16, sy + 24 };
-            TextBox(dc, tr, a.c_str(), C_TEXT, g_fSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            sy += 26;
-            if (sy > bot.bottom - 16) break;
+        struct AC { int lvl; std::wstring title, body, ev; double ratio; };
+        std::vector<AC> cards;
+        if (s.hasFrame && s.frameAvg > 0) {
+            wchar_t ev[128];
+            swprintf_s(ev, L"1%% Low %.1f FPS · p99 %.1f ms", s.fps1Low, s.frameP99);
+            double lowRatio = s.fpsAvg > 0 ? 1.0 - s.fps1Low / s.fpsAvg : 0.0;
+            double ratio = lowRatio * 1.8; if (ratio > 0.95) ratio = 0.95; if (ratio < 0.2) ratio = 0.2;
+            if (s.frameP99 > 1.5 * s.frameAvg || lowRatio > 0.35) cards.push_back({ 0, L"帧时间尾部偏长", L"关闭录制预览、浏览器硬件加速与后台叠加层后重新采集，优先观察 1% Low 是否回升。", ev, ratio });
+            else cards.push_back({ 2, L"帧时间较稳", L"1% Low 与平均帧接近，保持当前设置即可。", ev, 0.3 });
+        }
+        if (d.coreSeries.size() >= 2) {
+            int hi = 0, lo = 0; double hiV = -1, loV = 1e9;
+            for (size_t ci = 0; ci < d.coreSeries.size(); ++ci) { double sum = 0; for (float f : d.coreSeries[ci]) sum += f; double m = d.coreSeries[ci].empty() ? 0.0 : sum / (double)d.coreSeries[ci].size(); if (m > hiV) { hiV = m; hi = (int)ci; } if (m < loV) { loV = m; lo = (int)ci; } }
+            wchar_t ev[128]; swprintf_s(ev, L"C%d 均值 %.1f%% · C%d 均值 %.1f%%", hi, hiV, lo, loV);
+            double gap = hiV - loV; double gr = gap / 100.0; if (gr > 0.95) gr = 0.95; if (gr < 0.2) gr = 0.2;
+            if (gap >= 15.0) cards.push_back({ 1, L"核心负载分布不均", L"检查线程亲和性与后台进程，将重负载线程分散到空闲核心，避免单核先触顶。", ev, gr });
+            else cards.push_back({ 2, L"核心负载较均衡", L"各核心平均占用接近，暂无调整必要。", ev, 0.3 });
+        }
+        if (s.hasTemp && s.hasVid) {
+            wchar_t ev[128]; swprintf_s(ev, L"VID 均值 %.3f V · 温度均值 %.1f °C", s.vidAvg, s.tempAvg);
+            if (s.tempAvg > 72.0 && s.vidAvg > 1.36) cards.push_back({ 0, L"温度与电压同时偏高", L"平均温度高于 72 °C 且平均电压高于 1.36 V：优先降低电压（BIOS 负偏移，自行验证稳定性）。", ev, 0.9 });
+            else if (s.tempAvg > 72.0) cards.push_back({ 1, L"平均温度偏高", L"平均温度高于 72 °C 而电压低于 1.36 V：建议检查散热器安装、硅脂与风扇曲线。", ev, 0.62 });
+            else cards.push_back({ 2, L"小幅降压空间", L"核心电压从 -30 mV 起步，每次只改一档并用压力测试确认稳定，再尝试 -50 mV。", ev, 0.46 });
+        } else if (s.hasTemp) {
+            wchar_t ev[100]; swprintf_s(ev, L"温度均值 %.1f °C", s.tempAvg);
+            if (s.tempAvg > 72.0) cards.push_back({ 1, L"平均温度偏高", L"平均温度高于 72 °C：建议检查散热器安装、硅脂与风扇曲线。", ev, 0.62 });
+        }
+        if (!d.memSeries.empty()) {
+            double peak = 0, sum = 0; for (float f : d.memSeries) { if (f > peak) peak = f; sum += f; }
+            wchar_t ev[100]; swprintf_s(ev, L"内存峰值 %.1f%% · 均值 %.1f%%", peak, sum / (double)d.memSeries.size());
+            double ratio = peak / 100.0; if (ratio > 0.95) ratio = 0.95; if (ratio < 0.2) ratio = 0.2;
+            if (peak < 80.0) cards.push_back({ 2, L"内存余量充足", L"当前无需扩容；同时运行更多应用前复核峰值占用，再决定是否升级。", ev, ratio });
+            else cards.push_back({ 1, L"内存占用偏高", L"关闭多余后台程序，或考虑增加内存容量。", ev, ratio });
+        }
+        if (s.effAvg > 0) {
+            double mxEff = 0; for (float f : d.effSeries) if (f > mxEff) mxEff = f;
+            if (mxEff <= 0) mxEff = s.effAvg;
+            int sbv = AmdSpecBoostMHz(CpuNameString());
+            wchar_t ev[128], body[240];
+            swprintf_s(ev, L"平均有效频率 %.0f MHz · 最高 %.0f MHz", s.effAvg, mxEff);
+            if (sbv > 0) swprintf_s(body, L"AMD 规格最高加速 %.0f MHz；可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", (double)sbv, (double)sbv + 200.0);
+            else swprintf_s(body, L"可尝试 PBO +0.2 GHz（目标约 %.0f MHz）。", mxEff + 200.0);
+            cards.push_back({ 2, L"PBO +0.2 GHz", body, ev, 0.4 });
+        }
+        if (s.l3Avg > 0) {
+            wchar_t ev[100]; swprintf_s(ev, L"L3 缺失率 %.1f%%", s.l3Avg);
+            if (s.l3Avg >= 25.0) { double r = s.l3Avg / 100.0; if (r > 0.9) r = 0.9; cards.push_back({ 2, L"降低 L3 缺失率", L"提升内存频率或收紧时序，可减少 L3 缺失带来的停顿。", ev, r }); }
+        }
+        std::stable_sort(cards.begin(), cards.end(), [](const AC& x, const AC& y) { return x.lvl < y.lvl; });
+        if (cards.size() > 4) cards.resize(4);
+        int nCard = (int)cards.size();
+        int lx = bot.left + 18;
+        TextAt(dc, lx, bot.top + 12, L"规则先行", C_TEXT, g_fH1);
+        TextAt(dc, lx, bot.top + 36, L"建议随后", C_TEXT, g_fH1);
+        RECT st1{ lx, bot.top + 64, lx + 252, bot.top + 102 };
+        TextBox(dc, st1, L"报告根据当前采集的统计值计算结论，按影响程度分为警告、注意与建议三级。", C_MUTED, g_fTiny, DT_LEFT | DT_WORDBREAK);
+        int ty = bot.top + 108;
+        struct TL { const wchar_t* name; const wchar_t* desc; COLORREF col; };
+        TL tl[3] = { { L"警告", L"越过参考线且影响明显，优先处理。", RGB(185, 83, 93) }, { L"注意", L"偏离正常区间，建议复核与复测。", RGB(168, 116, 42) }, { L"建议", L"保留优化余量，可小步验证。", RGB(94, 106, 210) } };
+        for (int i = 0; i < 3; ++i) {
+            if (ty + 20 > bot.bottom - 22) break;
+            FillRound(dc, RECT{ lx, ty + 4, lx + 8, ty + 12 }, tl[i].col, tl[i].col, 4);
+            TextAt(dc, lx + 16, ty, tl[i].name, C_TEXT, g_fTiny);
+            TextAt(dc, lx + 50, ty, tl[i].desc, C_MUTED, g_fTiny);
+            ty += 20;
+        }
+        wchar_t cb2[64]; swprintf_s(cb2, L"%d 条结论 · 附数据依据", nCard);
+        TextAt(dc, lx, bot.bottom - 24, cb2, C_MUTED, g_fTiny);
+        int gx0 = lx + 286;
+        int availW = bot.right - 10 - gx0;
+        int availH = bot.bottom - bot.top - 14;
+        if (nCard > 0 && availW > 200 && availH > 60) {
+            int cgap = 8, cols = 2, rows = (nCard + 1) / 2;
+            int cw = (availW - cgap) / 2;
+            int chh = (availH - (rows - 1) * cgap) / rows;
+            for (int i = 0; i < nCard; ++i) {
+                int cx = gx0 + (i % cols) * (cw + cgap), cy = bot.top + 6 + (i / cols) * (chh + cgap);
+                RECT cr{ cx, cy, cx + cw, cy + chh };
+                const AC& c = cards[i];
+                COLORREF tone = c.lvl == 0 ? RGB(185, 83, 93) : (c.lvl == 1 ? RGB(168, 116, 42) : RGB(94, 106, 210));
+                COLORREF bgc = c.lvl == 0 ? RGB(253, 238, 239) : (c.lvl == 1 ? RGB(253, 245, 228) : RGB(236, 238, 252));
+                FillRound(dc, cr, C_CARD, C_BORDER, 10);
+                RECT bd{ cr.left + 10, cr.top + 7, cr.left + 52, cr.top + 24 };
+                FillRound(dc, bd, bgc, bgc, 8);
+                TextBox(dc, bd, c.lvl == 0 ? L"警告" : (c.lvl == 1 ? L"注意" : L"建议"), tone, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                TextAt(dc, cr.left + 58, cr.top + 7, c.title.c_str(), C_TEXT, g_fBody);
+                RECT br{ cr.left + 10, cr.top + 25, cr.right - 10, cr.top + 52 };
+                TextBox(dc, br, c.body.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_WORDBREAK);
+                int bw = cr.right - cr.left - 24; int bxx = cr.left + 12; int byy = cr.top + 58;
+                int fillw = (int)(bw * (c.ratio < 0.05 ? 0.05 : (c.ratio > 1.0 ? 1.0 : c.ratio)));
+                FillRound(dc, RECT{ bxx, byy, bxx + bw, byy + 4 }, RGB(232, 234, 240), RGB(232, 234, 240), 2);
+                FillRound(dc, RECT{ bxx, byy, bxx + fillw, byy + 4 }, tone, tone, 2);
+                int eyy = byy + 9;
+                if (eyy + 16 <= cr.bottom) {
+                    TextAt(dc, bxx, eyy, L"数据依据", RGB(150, 155, 165), g_fTiny);
+                    TextBox(dc, RECT{ bxx + 56, eyy, cr.right - 8, eyy + 16 }, c.ev.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
+            }
         }
     }
 }
+
 
 static void BuildSuggestions(std::vector<std::wstring>& out) {
     double now = NowSec();
@@ -1793,7 +1976,33 @@ static void HandleClick(HWND hwnd, int x, int y) {
                     g_bulkMode = false; LoadReports(); g_st.selReport = g_st.reports.empty() ? -1 : 0; g_repDetail = -1; g_repCoreSel = -1; g_repCompare = 0; if (!g_st.reports.empty()) LoadReportDetail(0); }
                 else g_bulkMode = false; }
             InvalidateRect(hwnd, nullptr, FALSE); return; }
-        if (PtInRect(&g_repCmpBtn, pt)) { g_repCompare = !g_repCompare; g_repCmpB = -1; g_repDetail = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (PtInRect(&g_repCmpBtn, pt)) {
+            if (!g_repCompare) { g_cmpA = g_st.detail; g_repCompare = 1; g_repCmpB = -1; g_repDetail = -1; }
+            else { g_repCompare = 0; g_repCmpB = -1; if (g_cmpA.loaded) g_st.detail = g_cmpA; g_cmpA = ReportDetail{}; }
+            g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (g_repCompare && PtInRect(&g_repSwapBtn, pt)) { std::swap(g_cmpA, g_st.detail); std::swap(g_st.selReport, g_repCmpB); InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (g_repCompare && PtInRect(&g_repMdBtn, pt)) {
+            const ReportSummary& a = g_cmpA.loaded ? g_cmpA.s : g_st.detail.s;
+            const ReportSummary& b = g_st.detail.s;
+            std::wstring base = a.name; for (auto& ch : base) if (ch == L' ' || ch == L':') ch = L'-';
+            std::wstring outp = ReportDir() + L"\\export_" + base + L".md";
+            FILE* mf = nullptr; if (_wfopen_s(&mf, outp.c_str(), L"w, ccs=UTF-8") == 0 && mf) {
+                fwprintf(mf, L"# PerfMonitor A/B 对比\n\n- A：%s\n- B：%s\n\n", a.name.c_str(), b.name.c_str());
+                fwprintf(mf, L"| 指标 | A | B | Δ (B−A) |\n|---|---|---|---|\n");
+                fwprintf(mf, L"| 平均 IPC | %.3f | %.3f | %+.3f |\n", a.ipcAvg, b.ipcAvg, b.ipcAvg - a.ipcAvg);
+                fwprintf(mf, L"| L3 缺失率 (%%) | %.2f | %.2f | %+.2f |\n", a.l3Avg, b.l3Avg, b.l3Avg - a.l3Avg);
+                fwprintf(mf, L"| 平均有效频率 (MHz) | %.0f | %.0f | %+.0f |\n", a.effAvg, b.effAvg, b.effAvg - a.effAvg);
+                fwprintf(mf, L"| 平均功耗 (W) | %.1f | %.1f | %+.1f |\n", a.powerAvg, b.powerAvg, b.powerAvg - a.powerAvg);
+                fwprintf(mf, L"| 平均温度 (°C) | %.1f | %.1f | %+.1f |\n", a.tempAvg, b.tempAvg, b.tempAvg - a.tempAvg);
+                fwprintf(mf, L"| 平均 VID (V) | %.3f | %.3f | %+.3f |\n", a.vidAvg, b.vidAvg, b.vidAvg - a.vidAvg);
+                fwprintf(mf, L"| 帧时间 平均 (ms) | %.2f | %.2f | %+.2f |\n", a.frameAvg, b.frameAvg, b.frameAvg - a.frameAvg);
+                fwprintf(mf, L"| 帧时间 p99 (ms) | %.2f | %.2f | %+.2f |\n", a.frameP99, b.frameP99, b.frameP99 - a.frameP99);
+                fwprintf(mf, L"| 1%% Low (FPS) | %.1f | %.1f | %+.1f |\n", a.fps1Low, b.fps1Low, b.fps1Low - a.fps1Low);
+                fwprintf(mf, L"| 样本数 | %d | %d | %+d |\n", a.samples, b.samples, b.samples - a.samples);
+                fclose(mf);
+            }
+            g_st.statusDetail = L"已导出 Markdown：" + outp; InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (g_repCompare && PtInRect(&g_repPdfBtn, pt)) { g_st.statusDetail = L"PDF 打印未实现：已提供 Markdown 与 CSV 导出。"; InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (PtInRect(&g_repAllBtn, pt)) { g_repFilter = 0; g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (PtInRect(&g_repFavBtn, pt)) { g_repFilter = 1 - g_repFilter; g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (PtInRect(&g_repSearchBox, pt)) { g_repSearchFocus = true; InvalidateRect(hwnd, nullptr, FALSE); return; }
@@ -1813,8 +2022,9 @@ static void HandleClick(HWND hwnd, int x, int y) {
             std::wstring fpath = g_st.detail.s.file; if (GetFileAttributesW(fpath.c_str()) == INVALID_FILE_ATTRIBUTES) fpath = ReportDir() + L"\\" + g_st.detail.s.file;
             DeleteFileW(fpath.c_str()); LoadReports(); g_st.selReport = 0; g_repDetail = -1; g_repCoreSel = -1; if (!g_st.reports.empty()) LoadReportDetail(0); g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
         for (size_t i = 0; i < g_repRects.size(); ++i) {
-            if (PtInRect(&g_repRects[i], pt)) { int ri = (i < g_repVis.size()) ? g_repVis[i] : (g_repScroll + (int)i); if (g_bulkMode) { if (ri < (int)g_bulkSel.size()) g_bulkSel[ri] = !g_bulkSel[ri]; InvalidateRect(hwnd, nullptr, FALSE); break; } if (g_repCompare) { g_repCmpB = ri; InvalidateRect(hwnd, nullptr, FALSE); break; } g_st.selReport = ri; LoadReportDetail(ri); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_repRects[i], pt)) { int ri = (i < g_repVis.size()) ? g_repVis[i] : (g_repScroll + (int)i); if (g_bulkMode) { if (ri < (int)g_bulkSel.size()) g_bulkSel[ri] = !g_bulkSel[ri]; InvalidateRect(hwnd, nullptr, FALSE); break; } if (g_repCompare) { if (!g_cmpA.loaded) g_cmpA = g_st.detail; g_repCmpB = ri; LoadReportDetail(ri); InvalidateRect(hwnd, nullptr, FALSE); break; } g_st.selReport = ri; LoadReportDetail(ri); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
+        if (g_repCompare && PtInRect(&g_repBackRect, pt)) { g_repCompare = 0; g_repCmpB = -1; if (g_cmpA.loaded) g_st.detail = g_cmpA; g_cmpA = ReportDetail{}; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (g_repDetail >= 0) {
             if (PtInRect(&g_repBackRect, pt)) {
                 if (g_repDetail == 7 && g_repCoreSel >= 0) g_repCoreSel = -1;
@@ -2239,7 +2449,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
     RegisterClassW(&wc);
 
-    g_hwnd = CreateWindowW(L"PerfMonWnd", L"CPU Performance Monitor", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    g_hwnd = CreateWindowW(L"PerfMonWnd", L"PerfMonitor", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1360, 860, nullptr, nullptr, hInst, nullptr);
     if (!g_hwnd) {
         wchar_t msg[160]; swprintf_s(msg, L"Could not create the main window (error %lu).", GetLastError());
