@@ -10,21 +10,25 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      LANG: C.UTF-8
-      LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v4
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          python3 - <<'EOF'
+          import glob, shutil, os
+          os.makedirs('/tmp/assets', exist_ok=True)
+          for f in glob.glob('release/*.exe'):
+              dst = '/tmp/assets/PerfMonitor-Setup.exe' if f.endswith('-Setup.exe') else '/tmp/assets/PerfMonitor.exe'
+              shutil.copyfile(f, dst)
+          EOF
           gh release delete "${{ github.ref_name }}" --yes || true
           sleep 3
-          gh release create "${{ github.ref_name }}" release/*.exe \
+          gh release create "${{ github.ref_name }}" /tmp/assets/PerfMonitor-Setup.exe /tmp/assets/PerfMonitor.exe \
             --title "男娘绒布球生命体征检测器 ${{ github.ref_name }}" \
             --notes "男娘绒布球生命体征检测器 ${{ github.ref_name }}
 
-          - 安装版：下载 男娘绒布球生命体征检测器-Setup.exe，运行后按提示安装（需管理员权限，内置 inpoutx64 驱动）
-          - 免安装：下载 男娘绒布球生命体征检测器.exe 直接运行
+          - 安装版：下载 PerfMonitor-Setup.exe，运行后按提示安装（需管理员权限，内置 inpoutx64 驱动，安装后程序名为 男娘绒布球生命体征检测器）
+          - 免安装：下载 PerfMonitor.exe，改名为 男娘绒布球生命体征检测器.exe 或直接运行
           - 需要 AMD uProf 才有 IPC / L3 / 分核心占用 / 内存带宽 / 分支预测失误率；安装与配置步骤见 README 的「Agent 安装与启用步骤」"
