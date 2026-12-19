@@ -73,7 +73,9 @@ static std::wstring WorkRoot() {
             RegCloseKey(hk);
         }
     }
+    cand.push_back(L"C:\\Users\\Public\\Documents\\PerfMonitor");
     cand.push_back(ExeDir() + L"\\work");
+    cand.push_back(L"C:\\Users\\Public\\Documents\\PerfMonitor");
     cand.push_back(ExeDir() + L"\\work");
     wchar_t tmp[MAX_PATH] = { 0 };
     if (GetTempPathW(MAX_PATH, tmp) > 0 && tmp[0]) cand.push_back(std::wstring(tmp) + L"PerfMonitor");

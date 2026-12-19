@@ -1145,7 +1145,7 @@ static void RefreshPoll() {
         g_st.emptyRounds = 0;
         g_st.status = L"NO DATA";
         const std::wstring& why = g_st.collector.LastError();
-        g_st.statusDetail = why.empty() ? L"uProf 没有产出。可能有其它采集器占用 PMU 驱动。" : why;
+        g_st.statusDetail = L"uProf 未产出数据：请确认已安装 AMD uProf，且未被其它监控软件占用（详见 app.log）。";
     }
     if (g_st.running && g_st.collector.TargetExited()) {
         extern void StopCollection();
@@ -1290,7 +1290,7 @@ void StartCollection() {
 
     int roundSec = std::max(3, (kEff[idx] * 4) / 1000);
     if (!g_st.collector.Start(kEff[idx], roundSec, pid)) {
-        g_st.statusDetail = g_st.collector.LastError();
+        g_st.statusDetail = L"uProf 启动失败：请到「处理器」页确认引擎路径（详见 app.log）。";
         InvalidateRect(g_hwnd, nullptr, FALSE);
         return;
     }
