@@ -1569,6 +1569,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
                 if (g_dropdown == 1) g_selInterval = (int)i;
                 else g_selProc = (i == 0) ? -1 : (int)i - 1;
                 g_dropdown = 0;
+                { if (g_st.running) { g_st.collector.Stop(); g_st.frames.Stop(); KillTimer(hwnd, 1); g_st.running = false; } g_recording = false; SetWindowTextW(g_btn, L"Start"); EnsureMonitor(); g_st.statusDetail = L"已应用新的选择，正在按新设置采集…"; }
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return;
             }
@@ -1699,6 +1700,7 @@ static void RefreshPoll() {
     if (g_st.running && g_st.collector.TargetExited()) {
         extern void StopCollection();
         StopCollection();
+        g_st.running = false; g_st.frames.Stop(); KillTimer(g_hwnd, 1);
         g_st.statusDetail = L"目标进程已退出，采集停止。";
     }
     InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -1826,7 +1828,7 @@ void EnsureMonitor() {
             pid = g_procs[pos].pid;
             g_st.targetLabel = g_procs[pos].name + L" (pid " + std::to_wstring(pid) + L")";
         }
-        int roundSec = 5;
+        int roundSec = 2;
         if (!g_st.collector.Start(kEff[idx], roundSec, pid)) {
             g_st.statusDetail = L"uProf 启动失败：请到「处理器」页确认引擎路径（详见 app.log）。";
             InvalidateRect(g_hwnd, nullptr, FALSE);
