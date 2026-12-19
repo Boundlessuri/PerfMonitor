@@ -15,20 +15,20 @@
 #pragma comment(lib, "comctl32.lib")
 
 // ---------------- theme ----------------
-static const COLORREF C_BG     = RGB(244, 246, 250);
+static const COLORREF C_BG     = RGB(247, 248, 250);
 static const COLORREF C_SIDE   = RGB(255, 255, 255);
 static const COLORREF C_CARD   = RGB(255, 255, 255);
-static const COLORREF C_BORDER = RGB(221, 226, 236);
-static const COLORREF C_TEXT   = RGB(31, 36, 48);
-static const COLORREF C_MUTED  = RGB(107, 114, 128);
-static const COLORREF C_ACCENT = RGB(255, 122, 89);
-static const COLORREF C_GREEN  = RGB(46, 160, 120);
-static const COLORREF C_ORANGE = RGB(217, 144, 38);
-static const COLORREF C_RED    = RGB(219, 72, 96);
-static const COLORREF C_PURPLE = RGB(124, 107, 240);
-static const COLORREF C_CYAN   = RGB(38, 150, 170);
-static const COLORREF C_YELLOW = RGB(184, 140, 30);
-static const COLORREF C_SELBG  = RGB(255, 232, 224);
+static const COLORREF C_BORDER = RGB(228, 230, 235);
+static const COLORREF C_TEXT   = RGB(23, 24, 27);
+static const COLORREF C_MUTED  = RGB(99, 104, 114);
+static const COLORREF C_ACCENT = RGB(94, 106, 210);
+static const COLORREF C_GREEN  = RGB(39, 166, 68);
+static const COLORREF C_ORANGE = RGB(202, 138, 4);
+static const COLORREF C_RED    = RGB(220, 38, 38);
+static const COLORREF C_PURPLE = RGB(139, 92, 246);
+static const COLORREF C_CYAN   = RGB(8, 145, 178);
+static const COLORREF C_YELLOW = RGB(180, 130, 10);
+static const COLORREF C_SELBG  = RGB(238, 240, 251);
 
 static const double kWin = 30.0;          // seconds of time axis
 static const int kEff[] = { 272, 544, 816, 1088, 2176 };
@@ -129,7 +129,7 @@ static void DrawChart(HDC dc, RECT r, const Curve& c, double now, COLORREF col,
     if (yMax <= 0) yMax = 1;
 
     // horizontal grid + labels
-    HPEN grid = CreatePen(PS_SOLID, 1, RGB(232, 236, 244));
+    HPEN grid = CreatePen(PS_SOLID, 1, RGB(232, 235, 240));
     HGDIOBJ op = SelectObject(dc, grid);
     for (int i = 0; i <= 3; ++i) {
         int y = plot.bottom - (int)((plot.bottom - plot.top) * i / 3.0);
@@ -215,10 +215,10 @@ static void DrawCoreCard(HDC dc, RECT r, double now) {
     DrawCardFrame(dc, r, L"分核心占用 (%)", val, sub, C_GREEN);
 
     RECT chart{ r.left + 8, r.top + 56, r.right - 8, r.bottom - 6 };
-    static const COLORREF pal[] = { RGB(255,122,89), RGB(46,160,120), RGB(217,144,38), RGB(124,107,240), RGB(38,150,170), RGB(219,72,96), RGB(170,130,20), RGB(110,140,150) };
+    static const COLORREF pal[] = { RGB(94,106,210), RGB(14,165,165), RGB(224,161,0), RGB(139,92,246), RGB(8,145,178), RGB(229,72,77), RGB(39,166,68), RGB(100,116,139) };
 
     RECT plot{ chart.left + 44, chart.top + 4, chart.right - 6, chart.bottom - 16 };
-    HPEN grid = CreatePen(PS_SOLID, 1, RGB(232, 236, 244));
+    HPEN grid = CreatePen(PS_SOLID, 1, RGB(232, 235, 240));
     HGDIOBJ op = SelectObject(dc, grid);
     for (int i = 0; i <= 3; ++i) {
         int y = plot.bottom - (int)((plot.bottom - plot.top) * i / 3.0);
@@ -292,7 +292,7 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
 
     // bottom: running state
     int by = rc.bottom - 60;
-    HBRUSH stb = CreateSolidBrush(g_st.running ? C_GREEN : RGB(160, 168, 182));
+    HBRUSH stb = CreateSolidBrush(g_st.running ? C_GREEN : RGB(154, 160, 170));
     RECT dot{ 20, by + 4, 28, by + 12 };
     HGDIOBJ ob = SelectObject(dc, stb); HGDIOBJ onp = SelectObject(dc, GetStockObject(NULL_PEN));
     Ellipse(dc, dot.left, dot.top, dot.right, dot.bottom);
@@ -730,13 +730,13 @@ static void DrawAnalysis(HDC dc, RECT body, double now) {
     int top = body.top;
     int rowH = 50, gap = 6;
     for (int i = 0; i < n; ++i) {
-        double t = elapsed - i * 0.09;
-        double p = t <= 0 ? 0.0 : (t >= 0.32 ? 1.0 : t / 0.32);
+        double t = elapsed - 0.12 - i * 0.045;
+        double p = t <= 0 ? 0.0 : (t >= 0.42 ? 1.0 : t / 0.42);
         if (p <= 0) continue;
-        double ease = 1.0 - pow(1.0 - p, 3);
-        int dy = (int)((1.0 - ease) * 16);
-        RECT r{ body.left + (int)((1.0 - ease) * 60), top + i * (rowH + gap) + dy,
-                body.right + (int)((1.0 - ease) * 60), top + i * (rowH + gap) + dy + rowH };
+        double ease = 1.0 - pow(1.0 - p, 5);
+        int dy = (int)((1.0 - ease) * 8);
+        RECT r{ body.left, top + i * (rowH + gap) + dy,
+                body.right, top + i * (rowH + gap) + dy + rowH };
         FillRound(dc, r, C_CARD, C_BORDER, 12);
 
         RowDef& d = rows[i];
@@ -759,14 +759,14 @@ static void DrawAnalysis(HDC dc, RECT body, double now) {
         TextAt(dc, r.left + 270, r.top + 20, sub, C_MUTED, g_fSmall);
 
         RECT sp{ r.right - 360, r.top + 8, r.right - 16, r.bottom - 8 };
-        DrawSparkReveal(dc, sp, *d.c, d.col, ease);
+        double st = elapsed - 0.12 - i * 0.070; double spP = st <= 0 ? 0.0 : (st >= 0.86 ? 1.0 : st / 0.86); double se = spP <= 0 ? 0.0 : (spP >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * spP)); DrawSparkReveal(dc, sp, *d.c, d.col, se);
     }
 
     // advice panel, revealed after the rows land
     int ay = top + n * (rowH + gap) + 8;
     RECT bot{ body.left, ay, body.right, body.bottom };
-    double at = elapsed - n * 0.09 - 0.15;
-    double ap = at <= 0 ? 0.0 : (at >= 0.35 ? 1.0 : at / 0.35);
+    double at = elapsed - 0.12 - n * 0.045 - 0.05;
+    double ap = at <= 0 ? 0.0 : (at >= 0.42 ? 1.0 : at / 0.42);
     if (ap > 0 && bot.bottom > bot.top + 40) {
         double ease = 1.0 - pow(1.0 - ap, 3);
         RECT rb{ bot.left, (int)(bot.top + (1.0 - ease) * 20), bot.right, bot.bottom };
@@ -848,7 +848,7 @@ static void DrawStatus(HDC dc, RECT body, double now) {
 static void DrawTopControls(HDC dc, const RECT& rc) {
     bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
     g_uprofChip = RECT{ rc.right - 768, 14, rc.right - 636, 46 };
-    FillRound(dc, g_uprofChip, upOk ? RGB(226, 246, 236) : RGB(255, 232, 224), upOk ? C_GREEN : C_RED, 12);
+    FillRound(dc, g_uprofChip, upOk ? RGB(232, 244, 236) : RGB(238, 240, 251), upOk ? C_GREEN : C_RED, 12);
     TextBox(dc, g_uprofChip, upOk ? L"uProf ✓" : L"uProf ✗", upOk ? C_GREEN : C_RED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     g_selIntRect = RECT{ rc.right - 270, 14, rc.right - 140, 46 };
@@ -874,7 +874,7 @@ static void DrawTopControls(HDC dc, const RECT& rc) {
         for (int i = 0; i < 5; ++i) {
             RECT it{ x0 + 4, y + 4 + i * 30, panel.right - 4, y + 4 + i * 30 + 28 };
             g_dropRects.push_back(it);
-            if (i == g_selInterval) FillRound(dc, it, RGB(255, 232, 224), RGB(255, 232, 224), 8);
+            if (i == g_selInterval) FillRound(dc, it, RGB(238, 240, 251), RGB(238, 240, 251), 8);
             swprintf_s(b, L"%d ms", kEff[i]);
             TextBox(dc, it, b, C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -889,7 +889,7 @@ static void DrawTopControls(HDC dc, const RECT& rc) {
             RECT it{ x0 + 4, y + 4 + i * 30, panel.right - 4, y + 4 + i * 30 + 28 };
             g_dropRects.push_back(it);
             bool sel = (i == 0) ? (g_selProc < 0) : (g_selProc == i - 1);
-            if (sel) FillRound(dc, it, RGB(255, 232, 224), RGB(255, 232, 224), 8);
+            if (sel) FillRound(dc, it, RGB(238, 240, 251), RGB(238, 240, 251), 8);
             std::wstring t = (i == 0) ? std::wstring(L"全系统 (system-wide)")
                 : (g_procs[i - 1].name + L"  (pid " + std::to_wstring(g_procs[i - 1].pid) + L")");
             RECT tx = it; tx.left += 10;
@@ -921,7 +921,7 @@ static void DrawOnboarding(HDC dc, const RECT& rc) {
     double op = (NowSec() - g_obT0) / 0.35;
     if (op < 0) op = 0; if (op > 1) op = 1;
     double oe = 1.0 - pow(1.0 - op, 3);
-    AlphaFill(dc, rc, RGB(20, 24, 34), (BYTE)(190 * oe));
+    AlphaFill(dc, rc, RGB(17, 19, 24), (BYTE)(120 * oe));
     int cw = 820, ch = 470;
     int oy = (int)((1.0 - oe) * 28);
     RECT card{ rc.left + (rc.right - rc.left - cw) / 2, rc.top + (rc.bottom - rc.top - ch) / 2 + oy, 0, 0 };
@@ -948,7 +948,7 @@ static void DrawOnboarding(HDC dc, const RECT& rc) {
     }
     g_onboardBtn = RECT{ card.right - 240, card.bottom - 78, card.right - 40, card.bottom - 28 };
     FillRound(dc, g_onboardBtn, C_ACCENT, C_ACCENT, 14);
-    TextBox(dc, g_onboardBtn, L"开始使用", RGB(255, 232, 224), g_fBody, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    TextBox(dc, g_onboardBtn, L"开始使用", RGB(238, 240, 251), g_fBody, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 static void DrawProcessor(HDC dc, RECT body, double now) {
@@ -977,7 +977,7 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
         RECT r{ x + col * 124, y + row * 56, x + col * 124 + 114, y + row * 56 + 46 };
         g_coreRects[i] = r;
         bool on = g_coreOn[i];
-        FillRound(dc, r, on ? RGB(255, 232, 224) : C_BG, on ? C_ACCENT : C_BORDER, 12);
+        FillRound(dc, r, on ? RGB(238, 240, 251) : C_BG, on ? C_ACCENT : C_BORDER, 12);
         wchar_t lbl[32]; swprintf_s(lbl, L"C%d  %s", i, on ? L"ON" : L"OFF");
         TextBox(dc, r, lbl, on ? C_TEXT : C_MUTED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
@@ -1008,7 +1008,7 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
     RECT pr{ rc2.left + 20, ny + 28, rc2.right - 20, ny + 48 };
     TextBox(dc, pr, pathLine.c_str(), C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     g_uprofBtn = RECT{ rc2.left + 20, rc2.bottom - 62, rc2.left + 220, rc2.bottom - 20 };
-    FillRound(dc, g_uprofBtn, RGB(255, 232, 224), C_ACCENT, 12);
+    FillRound(dc, g_uprofBtn, RGB(238, 240, 251), C_ACCENT, 12);
     TextBox(dc, g_uprofBtn, L"选择 AMDuProfPcm.exe…", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -1349,11 +1349,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT r = di->rcItem;
             bool down = (di->itemState & ODS_SELECTED) != 0;
             FillRect(di->hDC, &r, g_bgBrush);   // owner-draw leaves the default white face behind the rounded corners
-            FillRound(di->hDC, r, down ? RGB(232, 104, 70) : C_ACCENT, C_ACCENT, 12);
+            FillRound(di->hDC, r, down ? RGB(66, 78, 178) : C_ACCENT, C_ACCENT, 12);
             wchar_t txt[32]; GetWindowTextW(di->hwndItem, txt, 32);
             HGDIOBJ of = SelectObject(di->hDC, g_fBody);
             SetBkMode(di->hDC, TRANSPARENT);
-            SetTextColor(di->hDC, RGB(255, 232, 224));
+            SetTextColor(di->hDC, RGB(238, 240, 251));
             DrawTextW(di->hDC, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(di->hDC, of);
             return TRUE;
