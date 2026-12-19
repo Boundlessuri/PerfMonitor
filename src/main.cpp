@@ -48,6 +48,13 @@ static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
 static RECT g_repReplay{};
 static int g_repScroll = 0;
+static std::vector<int> g_repVis;
+static std::vector<RECT> g_repStarRects;
+static RECT g_repAllBtn{}, g_repFavBtn{}, g_repSearchBox{};
+static int g_repFilter = 0;
+static wchar_t g_repSearch[64] = L"";
+static bool g_repSearchFocus = false;
+static std::vector<std::wstring> g_favs;
 static RECT g_repExportBtn{}, g_repDelBtn{};
 static std::vector<RECT> g_confRects;
 static std::vector<std::wstring> g_confPaths;
@@ -954,6 +961,9 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     { std::wstring both = ex; if (!both.empty() && !ad.empty()) both += L"  "; both += ad; TextBox(dc, t1, both.c_str(), C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK); }
 }
 
+static void LoadFavs() { g_favs.clear(); wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH); FILE* f = nullptr; if (_wfopen_s(&f, (std::wstring(ad) + L"\\PerfMonitor\\favorites.txt").c_str(), L"r, ccs=UTF-8") == 0 && f) { wchar_t line[512]; while (fgetws(line, 512, f)) { std::wstring x = line; while (!x.empty() && (x.back() == L'\n' || x.back() == L'\r')) x.pop_back(); if (!x.empty()) g_favs.push_back(x); } fclose(f); } }
+static bool IsFav(const std::wstring& f) { for (auto& x : g_favs) if (x == f) return true; return false; }
+static void SaveFavs() { wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH); std::wstring dir = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(dir.c_str(), nullptr); FILE* f = nullptr; if (_wfopen_s(&f, (dir + L"\\favorites.txt").c_str(), L"w, ccs=UTF-8") == 0 && f) { for (auto& x : g_favs) fwprintf(f, L"%s\n", x.c_str()); fclose(f); } }
 static void DrawReports(HDC dc, RECT body, double now) {
     g_detSer = nullptr;
     RECT lp{ body.left, body.top, body.left + 272, body.bottom };
@@ -961,35 +971,55 @@ static void DrawReports(HDC dc, RECT body, double now) {
     TextAt(dc, lp.left + 16, lp.top + 14, L"历史报告", C_TEXT, g_fH1);
     wchar_t cnt[64]; swprintf_s(cnt, L"%d 份", (int)g_st.reports.size());
     TextAt(dc, lp.left + 16, lp.top + 42, cnt, C_MUTED, g_fTiny);
-    g_repRects.clear();
-    int y = lp.top + 68;
-    std::wstring lastGroup;
-    if (g_st.reports.empty()) {
-        RECT tr{ lp.left + 16, lp.top + 90, lp.right - 16, lp.top + 150 };
-        TextBox(dc, tr, L"还没有报告。\n点 Start 记录，Stop 结束并保存到这里。", C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
+    g_repRects.clear(); g_repVis.clear(); g_repStarRects.clear();
+    // filter chips + search box
+    g_repAllBtn = RECT{ lp.left + 12, lp.top + 58, lp.left + 66, lp.top + 82 };
+    g_repFavBtn = RECT{ lp.left + 72, lp.top + 58, lp.left + 126, lp.top + 82 };
+    FillRound(dc, g_repAllBtn, g_repFilter == 0 ? C_SELBG : C_BG, g_repFilter == 0 ? C_ACCENT : C_BORDER, 8);
+    TextBox(dc, g_repAllBtn, L"全部", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    FillRound(dc, g_repFavBtn, g_repFilter == 1 ? C_SELBG : C_BG, g_repFilter == 1 ? C_ACCENT : C_BORDER, 8);
+    TextBox(dc, g_repFavBtn, L"收藏", C_TEXT, g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    g_repSearchBox = RECT{ lp.left + 132, lp.top + 58, lp.right - 12, lp.top + 82 };
+    FillRound(dc, g_repSearchBox, C_BG, g_repSearchFocus ? C_ACCENT : C_BORDER, 8);
+    TextBox(dc, g_repSearchBox, g_repSearch[0] ? g_repSearch : L"搜索…", g_repSearch[0] ? C_TEXT : C_MUTED, g_fTiny, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (g_favs.empty()) LoadFavs();
+    for (int i = 0; i < (int)g_st.reports.size(); ++i) {
+        if (g_repFilter == 1 && !IsFav(g_st.reports[i].file)) continue;
+        if (g_repSearch[0] && g_st.reports[i].name.find(g_repSearch) == std::wstring::npos) continue;
+        g_repVis.push_back(i);
     }
-    if (g_repScroll > (int)g_st.reports.size() - 1) g_repScroll = (int)g_st.reports.size() - 1;
+    if (g_repScroll > (int)g_repVis.size() - 1) g_repScroll = (int)g_repVis.size() - 1;
     if (g_repScroll < 0) g_repScroll = 0;
-    for (size_t i = (size_t)g_repScroll; i < g_st.reports.size(); ++i) {
+    int y = lp.top + 92;
+    std::wstring lastGroup;
+    if (g_repVis.empty()) {
+        RECT tr{ lp.left + 16, lp.top + 110, lp.right - 16, lp.top + 150 };
+        TextBox(dc, tr, g_st.reports.empty() ? L"还没有报告。" : L"没有符合条件的报告。", C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
+    }
+    for (size_t k = (size_t)g_repScroll; k < g_repVis.size(); ++k) {
+        int i = g_repVis[k];
         std::wstring grp = g_st.reports[i].name.substr(0, 10);
         if (grp != lastGroup) {
             if (y + 24 > lp.bottom - 8) break;
             TextAt(dc, lp.left + 16, y, grp.c_str(), C_MUTED, g_fTiny);
             y += 20; lastGroup = grp;
         }
-        RECT rr{ lp.left + 8, y, lp.right - 8, y + 50 };
+        RECT rr{ lp.left + 8, y, lp.right - 20, y + 50 };
         if (rr.bottom > lp.bottom - 8) break;
         g_repRects.push_back(rr);
-        bool sel = ((int)i == g_st.selReport);
+        g_repStarRects.push_back(RECT{ rr.right - 24, rr.top + 4, rr.right - 4, rr.top + 24 });
+        bool sel = (i == g_st.selReport);
         FillRound(dc, rr, sel ? C_SELBG : C_CARD, sel ? C_ACCENT : C_CARD, 8);
         std::wstring tm = g_st.reports[i].name.size() > 11 ? g_st.reports[i].name.substr(11) : g_st.reports[i].name;
         TextAt(dc, rr.left + 12, rr.top + 6, tm.c_str(), C_TEXT, g_fBody);
         wchar_t sub2[96]; swprintf_s(sub2, L"%d 样本 · %.1f s", g_st.reports[i].samples, g_st.reports[i].duration);
         TextAt(dc, rr.left + 12, rr.top + 28, sub2, C_MUTED, g_fTiny);
-        if (sel) { RECT tg{ rr.right - 56, rr.top + 8, rr.right - 8, rr.top + 26 }; FillRound(dc, tg, C_ACCENT, C_ACCENT, 6); TextBox(dc, tg, L"查看中", RGB(255,255,255), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+        TextBox(dc, g_repStarRects.back(), IsFav(g_st.reports[i].file) ? L"★" : L"☆", IsFav(g_st.reports[i].file) ? RGB(224,161,0) : C_MUTED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (sel) { RECT tg{ rr.right - 84, rr.top + 8, rr.right - 28, rr.top + 26 }; FillRound(dc, tg, C_ACCENT, C_ACCENT, 6); TextBox(dc, tg, L"查看中", RGB(255,255,255), g_fTiny, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
         y += 54;
     }
-
+    { int total = (int)g_repVis.size(); int area = lp.bottom - 8 - (lp.top + 92); int visible = area / 54; if (visible < 1) visible = 1;
+      if (total > visible) { int trackTop = lp.top + 92, trackBot = lp.bottom - 8; int thh = (int)((double)visible / total * (trackBot - trackTop)); if (thh < 24) thh = 24; int maxSc = total - visible; int off = maxSc > 0 ? (int)((double)g_repScroll / maxSc * (trackBot - trackTop - thh)) : 0; RECT th{ lp.right - 12, trackTop + off, lp.right - 6, trackTop + off + thh }; FillRound(dc, th, RGB(208, 212, 224), RGB(208, 212, 224), 3); } }
     RECT rp{ lp.right + 12, body.top, body.right, body.bottom };
     FillRound(dc, rp, C_CARD, C_BORDER, 12);
     if (g_st.selReport < 0 || !g_st.detail.loaded) {
@@ -1645,6 +1675,7 @@ static void LoadCorePrefs() {
 }
 static void HandleClick(HWND hwnd, int x, int y) {
     { POINT cp{ x, y };
+      if (!PtInRect(&g_repSearchBox, cp) && g_repSearchFocus) { g_repSearchFocus = false; InvalidateRect(hwnd, nullptr, FALSE); }
       if (g_cardPanel) {
           for (int i = 0; i < 10; ++i) if (PtInRect(&g_cardRows[i], cp)) { g_cardOn[i] = !g_cardOn[i]; SaveCardPrefs(); InvalidateRect(hwnd, nullptr, FALSE); return; }
           g_cardPanel = false; InvalidateRect(hwnd, nullptr, FALSE); return;
@@ -1696,6 +1727,10 @@ static void HandleClick(HWND hwnd, int x, int y) {
     }
     if (g_st.page == 2) {
         if (PtInRect(&g_repReplay, pt)) { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (PtInRect(&g_repAllBtn, pt)) { g_repFilter = 0; g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (PtInRect(&g_repFavBtn, pt)) { g_repFilter = 1 - g_repFilter; g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return; }
+        if (PtInRect(&g_repSearchBox, pt)) { g_repSearchFocus = true; InvalidateRect(hwnd, nullptr, FALSE); return; }
+        for (size_t si = 0; si < g_repStarRects.size() && si < g_repVis.size(); ++si) { if (PtInRect(&g_repStarRects[si], pt)) { const std::wstring& ff = g_st.reports[g_repVis[si]].file; if (IsFav(ff)) { for (size_t z = 0; z < g_favs.size(); ++z) if (g_favs[z] == ff) { g_favs.erase(g_favs.begin() + z); break; } } else g_favs.push_back(ff); SaveFavs(); InvalidateRect(hwnd, nullptr, FALSE); return; } }
         if (PtInRect(&g_repExportBtn, pt) && g_st.detail.loaded) {
             const ReportDetail& d = g_st.detail; std::wstring base = d.s.name; for (auto& ch : base) if (ch == L' ' || ch == L':') ch = L'-';
             std::wstring outp = ReportDir() + L"\\export_" + base + L".csv";
@@ -1711,7 +1746,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
             std::wstring fpath = g_st.detail.s.file; if (GetFileAttributesW(fpath.c_str()) == INVALID_FILE_ATTRIBUTES) fpath = ReportDir() + L"\\" + g_st.detail.s.file;
             DeleteFileW(fpath.c_str()); LoadReports(); g_st.selReport = 0; g_repDetail = -1; g_repCoreSel = -1; if (!g_st.reports.empty()) LoadReportDetail(0); g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
         for (size_t i = 0; i < g_repRects.size(); ++i) {
-            if (PtInRect(&g_repRects[i], pt)) { int ri = g_repScroll + (int)i; g_st.selReport = ri; LoadReportDetail(ri); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_repRects[i], pt)) { int ri = (i < g_repVis.size()) ? g_repVis[i] : (g_repScroll + (int)i); g_st.selReport = ri; LoadReportDetail(ri); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
         if (g_repDetail >= 0) {
             if (PtInRect(&g_repBackRect, pt)) {
@@ -2040,6 +2075,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == 'R') { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == VK_ESCAPE) { if (g_cardPanel) g_cardPanel = false; else if (g_repDetail >= 0) { if (g_repDetail == 7 && g_repCoreSel >= 0) g_repCoreSel = -1; else { g_repDetail = -1; g_repCoreSel = -1; } g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); } InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
+    }
+    case WM_CHAR: {
+        if (g_repSearchFocus && g_st.page == 2) {
+            if (wp == 8) { size_t l = wcslen(g_repSearch); if (l > 0) g_repSearch[l - 1] = 0; }
+            else if (wp >= 32 && wp < 127) { size_t l = wcslen(g_repSearch); if (l < 30) { g_repSearch[l] = (wchar_t)wp; g_repSearch[l + 1] = 0; } }
+            g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return 0;
+        }
+        break;
     }
     case WM_MOUSEWHEEL: {
         if (g_st.page == 2 && g_repDetail < 0) { short dlt = (short)HIWORD(wp); g_repScroll -= (dlt > 0 ? 1 : -1) * 2; if (g_repScroll < 0) g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); }
