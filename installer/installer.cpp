@@ -99,10 +99,8 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
 
     InstallKernelDriver(drvMsg);
 
-    wchar_t desktop[MAX_PATH] = { 0 }, programs[MAX_PATH] = { 0 };
-    SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desktop);
+    wchar_t programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    MakeShortcut(std::wstring(desktop) + L"\\男娘绒布球生命体征检测器.lnk", exePath, dir);
     MakeShortcut(std::wstring(programs) + L"\\男娘绒布球生命体征检测器.lnk", exePath, dir);
 
     HKEY hk = nullptr;
@@ -126,10 +124,8 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
 static bool DoUninstall() {
     wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
     std::wstring dir = std::wstring(ad) + L"\\Programs\\男娘绒布球生命体征检测器";
-    wchar_t desktop[MAX_PATH] = { 0 }, programs[MAX_PATH] = { 0 };
-    SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desktop);
+    wchar_t programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    DeleteFileW((std::wstring(desktop) + L"\\男娘绒布球生命体征检测器.lnk").c_str());
     DeleteFileW((std::wstring(programs) + L"\\男娘绒布球生命体征检测器.lnk").c_str());
     DeleteFileW((dir + L"\\男娘绒布球生命体征检测器.exe").c_str());
     DeleteFileW((dir + L"\\inpoutx64.dll").c_str());
@@ -157,7 +153,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
         return 1;
     }
     if (!silent) {
-        std::wstring body = L"男娘绒布球生命体征检测器 安装完成！\n\n已创建桌面与开始菜单快捷方式。";
+        std::wstring body = L"男娘绒布球生命体征检测器 安装完成！\n\n已创建开始菜单快捷方式。";
         if (!drvMsg.empty()) body += L"\n\n注意：硬件传感器内核驱动未就绪：" + drvMsg + L"\n（温度/电压将显示不可用）";
         body += L"\n\n是否现在启动 男娘绒布球生命体征检测器？";
         int r = MessageBoxW(nullptr, body.c_str(), L"男娘绒布球生命体征检测器 Setup", MB_YESNO | MB_ICONINFORMATION);
