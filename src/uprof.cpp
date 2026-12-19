@@ -1,5 +1,7 @@
 #include "uprof.h"
 #include <windows.h>
+#include <shlobj.h>
+#include <userenv.h>
 #undef min
 #undef max
 #include <shlwapi.h>
@@ -25,20 +27,65 @@ const std::wstring& GetUProfExePath() { return g_uprofExe; }
 // uProf cannot open paths with non-ASCII characters, so its working directory
 // must be plain ASCII. %LOCALAPPDATA% is the conventional per-user location and
 // keeps the app out of system directories.
+static std::wstring ExeDir();
+
+static bool DirWritable(const std::wstring& d) {
+    std::wstring probe = d + L"\\w.tmp";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, probe.c_str(), L"wb") != 0 || !f) return false;
+    fclose(f);
+    DeleteFileW(probe.c_str());
+    return true;
+}
 static std::wstring WorkRoot() {
     static std::wstring cached;
     if (!cached.empty()) return cached;
 
+    std::vector<std::wstring> cand;
     wchar_t buf[MAX_PATH] = { 0 };
-    if (GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH)) {
-        cached = std::wstring(buf) + L"\\PerfMonitor";
-    } else {
-        cached = L"C:\\ProgramData\\PerfMonitor";
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH) && buf[0])
+        cand.push_back(std::wstring(buf) + L"\\PerfMonitor");
+    if (GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH) && buf[0])
+        cand.push_back(std::wstring(buf) + L"\\AppData\\Local\\PerfMonitor");
+    {
+        HANDLE hTok = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) {
+            wchar_t prof[MAX_PATH] = { 0 };
+            DWORD psz = MAX_PATH;
+            if (GetUserProfileDirectoryW(hTok, prof, &psz) && prof[0])
+                cand.push_back(std::wstring(prof) + L"\\AppData\\Local\\PerfMonitor");
+            CloseHandle(hTok);
+        }
+    }    PWSTR kf = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &kf)) && kf && kf[0]) {
+        cand.push_back(std::wstring(kf) + L"\\PerfMonitor");
+        CoTaskMemFree(kf);
     }
-    CreateDirectoryW(cached.c_str(), nullptr);
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, buf)) && buf[0])
+        cand.push_back(std::wstring(buf) + L"\\PerfMonitor");
+    {
+        HKEY hk = nullptr;
+        wchar_t reg[MAX_PATH] = { 0 };
+        DWORD sz = sizeof(reg), type = 0;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+            if (RegQueryValueExW(hk, L"Local AppData", nullptr, &type, (LPBYTE)reg, &sz) == ERROR_SUCCESS && reg[0])
+                cand.push_back(std::wstring(reg) + L"\\PerfMonitor");
+            RegCloseKey(hk);
+        }
+    }
+    cand.push_back(ExeDir() + L"\\work");
+    cand.push_back(ExeDir() + L"\\work");
+    wchar_t tmp[MAX_PATH] = { 0 };
+    if (GetTempPathW(MAX_PATH, tmp) > 0 && tmp[0]) cand.push_back(std::wstring(tmp) + L"PerfMonitor");
+    cand.push_back(L"C:\\ProgramData\\PerfMonitor");
+
+    for (auto& c : cand) {
+        CreateDirectoryW(c.c_str(), nullptr);
+        if (DirWritable(c)) { cached = c; break; }
+    }
+    if (cached.empty()) cached = cand.back();
     return cached;
 }
-
 static std::wstring WorkFile(const wchar_t* name) {
     return WorkRoot() + L"\\" + name;
 }
@@ -190,7 +237,7 @@ static bool StageConfig(std::wstring& outConf, std::wstring& err) {
     if (GetFileAttributesW(src.c_str()) != INVALID_FILE_ATTRIBUTES) {
         if (CopyFileW(src.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
     }
-    err = L"找不到 uProf 配置文件（Data\\Config 与 res\\ 都没有）";
+    { wchar_t dbg[700]; swprintf_s(dbg, L"找不到 uProf 配置文件 [fam=%x model=%x exe=%s work=%s]", fam, model, ExeDir().c_str(), WorkRoot().c_str()); err = dbg; }
     return false;
 }
 
