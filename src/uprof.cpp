@@ -118,7 +118,30 @@ static std::wstring WorkRoot() {
             }
         }
     }
-    return cached;
+    // If the work root still has non-ASCII characters, map it to a free drive letter
+    // (DefineDosDevice, no admin needed) so uProf sees an all-ASCII path and does not
+    // crash while writing the report.
+    {
+        bool ascii = true;
+        for (wchar_t ch : cached) if (ch >= 128) { ascii = false; break; }
+        { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"w") == 0 && df) { fwprintf(df, L"enter ascii=%d cached=[%s]\n", (int)ascii, cached.c_str()); fclose(df); } }
+        if (!ascii) {
+            for (wchar_t L = L'Z'; L >= L'N'; --L) {
+                wchar_t dev[3] = { L, L':', 0 };
+                DWORD dt = GetDriveTypeW(dev); if (dt != DRIVE_NO_ROOT_DIR && dt != DRIVE_UNKNOWN) continue;
+                std::wstring tgt = L"\\??\\" + cached;
+                { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"a") == 0 && df) { fwprintf(df, L"try %c: dt=%lu tgt=[%s]\n", (wchar_t)L, (unsigned long)dt, tgt.c_str()); fclose(df); } }
+                BOOL dok = DefineDosDeviceW(DDD_RAW_TARGET_PATH, dev, tgt.c_str());
+                DWORD derr = GetLastError();
+                { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"a") == 0 && df) { fwprintf(df, L"define ok=%d err=%lu\n", (int)dok, (unsigned long)derr); fclose(df); } }
+                if (dok) {
+                    { FILE* df = nullptr; std::wstring dp = cached + L"\\alias_diag.txt"; if (_wfopen_s(&df, dp.c_str(), L"a") == 0 && df) { fwprintf(df, L"mapped to %s\n", cached.c_str()); fclose(df); } }
+                    cached = std::wstring(dev) + L"\\";
+                    break;
+                }
+            }
+        }
+    }    return cached;
 }
 static std::wstring WorkFile(const wchar_t* name) {
     return WorkRoot() + L"\\" + name;
@@ -485,10 +508,32 @@ bool UProfCollector::LaunchRound() {
     si.hStdError = hLog;
     si.hStdInput = nullptr;
 
+    // uProf writes its own temp/debug files under %TEMP%; give it a writable temp
+    // inside the work root (the only place this process is allowed to write).
+    std::vector<wchar_t> envblk;
+    {
+        std::wstring tdir = WorkRoot() + L"\\tmp";
+        CreateDirectoryW(tdir.c_str(), nullptr);
+        LPWCH es = GetEnvironmentStringsW();
+        if (es) {
+            for (LPWCH p = es; *p; p += wcslen(p) + 1) {
+                std::wstring s(p);
+                if (s.compare(0, 5, L"TEMP=") == 0) continue;
+                if (s.compare(0, 4, L"TMP=") == 0) continue;
+                envblk.insert(envblk.end(), s.begin(), s.end());
+                envblk.push_back(0);
+            }
+            FreeEnvironmentStringsW(es);
+        }
+        std::wstring ea = L"TEMP=" + tdir, eb = L"TMP=" + tdir;
+        envblk.insert(envblk.end(), ea.begin(), ea.end()); envblk.push_back(0);
+        envblk.insert(envblk.end(), eb.begin(), eb.end()); envblk.push_back(0);
+        envblk.push_back(0);
+    }
     PROCESS_INFORMATION pi{};
     std::wstring mut(cmd);
     BOOL ok = CreateProcessW(nullptr, mut.data(), nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW, nullptr, WorkRoot().c_str(), &si, &pi);
+                             CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, envblk.data(), WorkRoot().c_str(), &si, &pi);
     if (hLog != INVALID_HANDLE_VALUE && hLog) CloseHandle(hLog);
     if (!ok) {
         error_ = L"Cannot launch AMDuProfPcm.exe (err " +
