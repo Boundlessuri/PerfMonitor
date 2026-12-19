@@ -105,6 +105,7 @@ static ULONG AmdSmnRead(ULONG addr) {
 }
 
 static bool AmdVid(double& out) {
+    { int r4[4]; __cpuid(r4, 1); int eax = r4[0]; int bf = (eax >> 8) & 0xF, ef = (eax >> 20) & 0xFF; int fam = (bf == 0xF) ? bf + ef : bf; int bm = (eax >> 4) & 0xF, em = (eax >> 16) & 0xF; int mod = (bf == 0xF) ? (bm | (em << 4)) : bm; if (fam == 0x1A) return false; if (fam == 0x19 && (mod & 0xFF) >= 0x40) return false; }
     if (!AmdSmnOpen()) return false;
     ULONG tfn = AmdSmnRead(0x0005A008u);
     ULONG core = AmdSmnRead(0x0005A010u);

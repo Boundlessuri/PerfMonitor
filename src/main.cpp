@@ -534,6 +534,9 @@ static void SaveReport(double fromT) {
     fwprintf(f, L"l3_avg=%.3f\nl3_p99=%.3f\n", l3.avg, l3.p99);
     fwprintf(f, L"lat_avg=%.2f\n", lat.avg);
     fwprintf(f, L"frame_avg=%.3f\nframe_p99=%.3f\nframe_max=%.3f\nframe_n=%d\n", fr.avg, fr.p99, fr.mx, fr.n);
+    { std::vector<double> fv; for (auto& pt : g_st.frame.p) if (pt.t >= fromT) fv.push_back(pt.v);
+      if (fv.size() >= 2) { std::vector<double> sv2 = fv; std::sort(sv2.begin(), sv2.end()); auto pct = [&](double q) { size_t i = (size_t)(q * (sv2.size() - 1)); return sv2[i]; }; double med = pct(0.5), p999 = pct(0.999); size_t n1 = sv2.size() / 100; if (n1 < 1) n1 = 1; double w1 = 0; for (size_t i = sv2.size() - n1; i < sv2.size(); ++i) w1 += sv2[i]; w1 /= (double)n1; size_t n01 = sv2.size() / 1000; if (n01 < 1) n01 = 1; double w01 = 0; for (size_t i = sv2.size() - n01; i < sv2.size(); ++i) w01 += sv2[i]; w01 /= (double)n01; double thr = (1.5 * med > 12.0) ? 1.5 * med : 12.0; int stn = 0; for (double vv : fv) if (vv > thr) ++stn;
+        fwprintf(f, L"fps_avg=%.1f\nfps_1low=%.1f\nfps_01low=%.1f\nframe_p50=%.3f\nframe_p999=%.3f\nstutter_n=%d\nstutter_thr=%.2f\n", fr.avg > 0 ? 1000.0 / fr.avg : 0.0, w1 > 0 ? 1000.0 / w1 : 0.0, w01 > 0 ? 1000.0 / w01 : 0.0, med, p999, stn, thr); } }
     fwprintf(f, L"eff_avg=%.1f\neff_max=%.1f\n", ef.avg, ef.mx);
     fwprintf(f, L"power_avg=%.2f\npower_max=%.2f\n", pw.avg, pw.mx);
     fwprintf(f, L"temp_avg=%.1f\ntemp_has=%d\n", tp.avg, tp.n ? 1 : 0);
@@ -598,6 +601,13 @@ static void LoadReports() {
                     else if (k == L"frame_p99") s.frameP99 = _wtof(v.c_str());
                     else if (k == L"frame_max") s.frameMax = _wtof(v.c_str());
                     else if (k == L"frame_n") s.hasFrame = _wtoi(v.c_str()) > 0;
+        else if (k == L"fps_avg") s.fpsAvg = _wtof(v.c_str());
+        else if (k == L"fps_1low") s.fps1Low = _wtof(v.c_str());
+        else if (k == L"fps_01low") s.fps01Low = _wtof(v.c_str());
+        else if (k == L"frame_p50") s.frameP50 = _wtof(v.c_str());
+        else if (k == L"frame_p999") s.frameP999 = _wtof(v.c_str());
+        else if (k == L"stutter_n") s.stutterN = _wtoi(v.c_str());
+        else if (k == L"stutter_thr") s.stutterThr = _wtof(v.c_str());
                     else if (k == L"eff_avg") s.effAvg = _wtof(v.c_str());
                     else if (k == L"power_avg") s.powerAvg = _wtof(v.c_str());
                     else if (k == L"temp_avg") s.tempAvg = _wtof(v.c_str());

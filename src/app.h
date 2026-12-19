@@ -41,6 +41,7 @@ struct ReportSummary {
     double frameAvg = 0, frameP99 = 0, frameMax = 0;
     double effAvg = 0, powerAvg = 0, tempAvg = 0, vidAvg = 0;
     bool hasFrame = false, hasTemp = false, hasVid = false;
+    double fpsAvg = 0, fps1Low = 0, fps01Low = 0, frameP50 = 0, frameP999 = 0; int stutterN = 0; double stutterThr = 0;
 };
 
 struct ReportDetail {

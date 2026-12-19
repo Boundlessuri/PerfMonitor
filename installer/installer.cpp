@@ -50,6 +50,7 @@ static bool InstallKernelDriver(std::wstring& msg) {
     SC_HANDLE svc = CreateServiceW(scm, L"inpoutx64", L"inpoutx64", SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER,
                                    SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, L"System32\\Drivers\\inpoutx64.sys",
                                    nullptr, nullptr, nullptr, nullptr, nullptr);
+    bool created = (svc != nullptr);
     if (!svc) svc = OpenServiceW(scm, L"inpoutx64", SERVICE_ALL_ACCESS);
     bool ok = false;
     if (svc) {
@@ -59,10 +60,12 @@ static bool InstallKernelDriver(std::wstring& msg) {
     }
     CloseServiceHandle(scm);
     if (!ok) msg = L"驱动服务启动失败";
+    if (ok) { HKEY hk = nullptr; if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PerfMonitor", 0, nullptr, 0, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) { DWORD dv = created ? 1 : 0; RegSetValueExW(hk, L"DriverCreated", 0, REG_DWORD, (const BYTE*)&dv, sizeof(dv)); RegCloseKey(hk); } }
     return ok;
 }
 
 static void RemoveKernelDriver() {
+    { HKEY hk = nullptr; DWORD dv = 0, sz = sizeof(dv), ty = 0; bool own = false; if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PerfMonitor", 0, KEY_READ, &hk) == ERROR_SUCCESS) { if (RegQueryValueExW(hk, L"DriverCreated", nullptr, &ty, (LPBYTE)&dv, &sz) == ERROR_SUCCESS && ty == REG_DWORD && dv == 1) own = true; RegCloseKey(hk); } if (!own) return; }
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
     if (!scm) return;
     SC_HANDLE svc = OpenServiceW(scm, L"inpoutx64", SERVICE_ALL_ACCESS);
@@ -135,6 +138,7 @@ static bool DoUninstall() {
     RemoveDirectoryW(dir.c_str());
     RemoveKernelDriver();
     RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PerfMonitor");
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\PerfMonitor");
     return true;
 }
 
