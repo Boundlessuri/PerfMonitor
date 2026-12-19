@@ -247,6 +247,24 @@ static void CpuFamilyModel(int& fam, int& model) {
 // Picks the uProf metric config that matches THIS CPU: an exact model match if
 // present, otherwise the most complete config of the same family with its
 // model window widened. Falls back to the shipped Zen2 config.
+static bool ReadConfRange(const std::wstring& path, int& fam, int& lo, int& hi) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    char buf[4096]; size_t got = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); buf[got] = 0;
+    std::string h(buf, got);
+    auto attr = [&](const char* key) -> int {
+        size_t p = h.find(std::string(key) + "="); if (p == std::string::npos) return -1;
+        size_t q1 = h.find('"', p); if (q1 == std::string::npos) return -1;
+        size_t q2 = h.find('"', q1 + 1); if (q2 == std::string::npos) return -1;
+        return (int)strtol(h.substr(q1 + 1, q2 - q1 - 1).c_str(), nullptr, 16);
+    };
+    fam = attr("family"); lo = attr("modellow"); hi = attr("modelhigh");
+    return fam >= 0 && lo >= 0 && hi >= 0;
+}
+
+// Pick the uProf config whose family/model range contains this CPU. If no range
+// matches, widen the nearest same-family range below the model. Never apply a
+// different family's config.
 static bool StageConfig(std::wstring& outConf, std::wstring& err) {
     int fam = 0, model = 0;
     CpuFamilyModel(fam, model);
@@ -254,53 +272,59 @@ static bool StageConfig(std::wstring& outConf, std::wstring& err) {
     swprintf_s(name, L"uprof_auto_%x_%x.conf", fam, model);
     std::wstring dst = WorkFile(name);
 
-    const wchar_t* cfgDir = L"C:\\Program Files\\AMD\\AMDuProf\\bin\\Data\\Config";
-    wchar_t best[260] = { 0 };
-    wchar_t exact[300];
-    swprintf_s(exact, L"%s\\0x%x_0x%x.conf", cfgDir, fam, model);
-    if (GetFileAttributesW(exact) != INVALID_FILE_ATTRIBUTES) {
-        wcscpy_s(best, exact);
-    } else {
-        wchar_t pat[300];
-        swprintf_s(pat, L"%s\\0x%x_0x*.conf", cfgDir, fam);
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW(pat, &fd);
-        long long bestSize = -1;
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-                long long sz = ((long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
-                if (sz > bestSize) { bestSize = sz; swprintf_s(best, L"%s\\%s", cfgDir, fd.cFileName); }
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
+    std::wstring cfgDir = L"C:\\Program Files\\AMD\\AMDuProf\\bin\\Data\\Config";
+    {
+        std::wstring exe = GetUProfExePath();
+        size_t sl = exe.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) {
+            std::wstring dir = exe.substr(0, sl);
+            std::wstring cand = dir + L"\\Data\\Config";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) cfgDir = cand;
+            else {
+                size_t s2 = dir.find_last_of(L"\\/");
+                if (s2 != std::wstring::npos) { cand = dir.substr(0, s2) + L"\\Data\\Config"; if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) cfgDir = cand; }
+            }
         }
     }
-
-    if (best[0]) {
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, best, L"rb") == 0 && f) {
-            fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-            std::string s((size_t)sz, '\0');
-            fread(&s[0], 1, (size_t)sz, f); fclose(f);
-            size_t p1 = s.find("modellow=");
-            size_t p2 = s.find("modelhigh=");
-            auto repl = [&](size_t pos, const char* val) {
-                size_t q1 = s.find('"', pos), q2 = s.find('"', q1 + 1);
+    wchar_t pat[400]; swprintf_s(pat, L"%s\\0x%x_0x*.conf", cfgDir.c_str(), fam);
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
+    std::wstring exactMatch, nearMatch; int nearHi = -1;
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring p = cfgDir + L"\\" + fd.cFileName;
+            int cf = -1, cl = -1, ch = -1;
+            if (!ReadConfRange(p, cf, cl, ch)) continue;
+            if (cf != fam) continue;
+            if (model >= cl && model <= ch) { exactMatch = p; break; }
+            if (ch < model && ch > nearHi) { nearHi = ch; nearMatch = p; }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    auto stageCopy = [&](const std::wstring& src, bool widen) -> bool {
+        FILE* f = nullptr; if (_wfopen_s(&f, src.c_str(), L"rb") != 0 || !f) return false;
+        fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+        std::string s((size_t)sz, '\0'); fread(&s[0], 1, (size_t)sz, f); fclose(f);
+        if (widen) {
+            auto repl = [&](const char* key, const char* val) {
+                size_t p = s.find(std::string(key) + "="); if (p == std::string::npos) return;
+                size_t q1 = s.find('"', p), q2 = s.find('"', q1 + 1);
                 if (q1 != std::string::npos && q2 != std::string::npos) s.replace(q1 + 1, q2 - q1 - 1, val);
             };
-            if (p1 != std::string::npos) repl(p1, "00");
-            if (p2 != std::string::npos) repl(p2, "ff");
-            FILE* g = nullptr;
-            if (_wfopen_s(&g, dst.c_str(), L"wb") == 0 && g) { fwrite(s.data(), 1, s.size(), g); fclose(g); }
+            repl("modellow", "00"); repl("modelhigh", "ff");
         }
-        if (GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
+        FILE* g = nullptr; if (_wfopen_s(&g, dst.c_str(), L"wb") == 0 && g) { fwrite(s.data(), 1, s.size(), g); fclose(g); }
+        return GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    if (!exactMatch.empty() && stageCopy(exactMatch, false)) { outConf = dst; return true; }
+    if (!nearMatch.empty() && stageCopy(nearMatch, true)) { outConf = dst; return true; }
+    if (fam == 0x17) {
+        std::wstring src = ExeDir() + L"\\res\\uprof_zen2_0x71.conf";
+        if (GetFileAttributesW(src.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (CopyFileW(src.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
+        }
     }
-
-    std::wstring src = ExeDir() + L"\\res\\uprof_zen2_0x71.conf";
-    if (GetFileAttributesW(src.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        if (CopyFileW(src.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
-    }
-    { wchar_t dbg[700]; swprintf_s(dbg, L"找不到 uProf 配置文件 [fam=%x model=%x exe=%s work=%s]", fam, model, ExeDir().c_str(), WorkRoot().c_str()); err = dbg; }
+    { wchar_t dbg[700]; swprintf_s(dbg, L"找不到适用于 family %x model %x 的 uProf 配置（%s）", fam, model, cfgDir.c_str()); err = dbg; }
     return false;
 }
 
@@ -380,6 +404,8 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
     int cL3M = findIn(sysStart, sysEnd, "L3 Miss");
     int cL3P = findIn(sysStart, sysEnd, "L3 Miss %");
     int cL3L = findIn(sysStart, sysEnd, "Ave L3 Miss Latency");
+    if (cL3L < 0) cL3L = findIn(sysStart, sysEnd, "Ave L3 Miss Latency (ns)");
+    if (cL3L < 0) { for (int i = sysStart; i < sysEnd; ++i) if (metric[i].rfind("Ave L3 Miss Latency", 0) == 0) { cL3L = i; break; } }
     int cMemBw = -1; for (int i = 0; i < (int)metric.size(); ++i) if (metric[i] == "Total Mem Bw (GB/s)") { cMemBw = i; break; }
 
     std::map<int, int> coreUtilCol, coreIpcCol, coreFreqCol, coreBrCol;
@@ -408,9 +434,8 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
         if (idx < 0 || idx >= (int)v.size()) return false;
         if (v[idx].empty()) return false;
         try {
-            volatile double parsed = std::stod(v[idx]);
-            (void)parsed;
-            return true;
+            double parsed = std::stod(v[idx]);
+            return parsed == parsed && parsed < 1e300 && parsed > -1e300;
         } catch (...) { return false; }
     };
     auto num = [](const std::vector<std::string>& v, int idx) -> double {
@@ -430,7 +455,6 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
         // Truncated rows (fewer fields than the header) carry no usable data.
         if (v.size() < metric.size()) continue;
         // A sample is only trustworthy when its key metrics are real numbers.
-        if (!cellValid(v, cL3M) || !cellValid(v, cL3P) || !cellValid(v, cL3L)) continue;
         bool anyIpc = false;
         for (auto& kv : coreIpcCol) if (cellValid(v, kv.second)) { anyIpc = true; break; }
         if (!anyIpc) continue;
@@ -444,6 +468,7 @@ bool ParseTimeseriesCsv(const std::wstring& csvPath, std::vector<Sample>& out,
         double ipcSum = 0.0;
         int ipcCount = 0;
         for (auto& kv : coreIpcCol) {
+            if (!cellValid(v, kv.second)) continue;
             ipcSum += num(v, kv.second);
             ++ipcCount;
         }
