@@ -6,6 +6,8 @@
 
 #define IDR_EXE 101
 #define IDR_CONF 102
+#define IDR_SYS 103
+#define IDR_DLL 104
 
 static bool ExtractRes(int id, const std::wstring& outPath) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
@@ -34,13 +36,48 @@ static void MakeShortcut(const std::wstring& lnk, const std::wstring& target, co
     sl->Release();
 }
 
-static std::wstring RegStr(HKEY k, const wchar_t* name) {
-    wchar_t buf[MAX_PATH] = { 0 }; DWORD sz = sizeof(buf), type = 0;
-    if (RegQueryValueExW(k, name, nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ) return buf;
-    return L"";
+// Install + start the bundled kernel driver (inpoutx64) so the app can map MMCONFIG/SMN.
+static bool InstallKernelDriver(std::wstring& msg) {
+    wchar_t sys[MAX_PATH] = { 0 }; GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring drvPath = std::wstring(sys) + L"\\drivers\\inpoutx64.sys";
+    bool wrote = ExtractRes(IDR_SYS, drvPath);
+    if (!wrote) {
+        // maybe already there & locked by a running driver instance
+        if (GetFileAttributesW(drvPath.c_str()) == INVALID_FILE_ATTRIBUTES) { msg = L"无法写入 inpoutx64.sys"; return false; }
+    }
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+    if (!scm) { msg = L"无法打开服务管理器（需要管理员权限）"; return false; }
+    SC_HANDLE svc = CreateServiceW(scm, L"inpoutx64", L"inpoutx64", SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER,
+                                   SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, L"System32\\Drivers\\inpoutx64.sys",
+                                   nullptr, nullptr, nullptr, nullptr, nullptr);
+    if (!svc) svc = OpenServiceW(scm, L"inpoutx64", SERVICE_ALL_ACCESS);
+    bool ok = false;
+    if (svc) {
+        if (StartServiceW(svc, 0, nullptr)) ok = true;
+        else if (GetLastError() == ERROR_SERVICE_ALREADY_RUNNING) ok = true;
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+    if (!ok) msg = L"驱动服务启动失败";
+    return ok;
 }
 
-static bool DoInstall(bool silent, std::wstring& outExe) {
+static void RemoveKernelDriver() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+    if (!scm) return;
+    SC_HANDLE svc = OpenServiceW(scm, L"inpoutx64", SERVICE_ALL_ACCESS);
+    if (svc) {
+        SERVICE_STATUS st;
+        ControlService(svc, SERVICE_CONTROL_STOP, &st);
+        DeleteService(svc);
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+    wchar_t sys[MAX_PATH] = { 0 }; GetSystemDirectoryW(sys, MAX_PATH);
+    DeleteFileW((std::wstring(sys) + L"\\drivers\\inpoutx64.sys").c_str());
+}
+
+static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
     wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
     if (!ad[0]) return false;
     std::wstring base = std::wstring(ad) + L"\\Programs";
@@ -52,18 +89,19 @@ static bool DoInstall(bool silent, std::wstring& outExe) {
 
     std::wstring exePath = dir + L"\\PerfMonitor.exe";
     std::wstring confPath = resdir + L"\\uprof_zen2_0x71.conf";
+    std::wstring dllPath = dir + L"\\inpoutx64.dll";
     if (!ExtractRes(IDR_EXE, exePath)) return false;
     if (!ExtractRes(IDR_CONF, confPath)) return false;
+    ExtractRes(IDR_DLL, dllPath);
+
+    InstallKernelDriver(drvMsg);
 
     wchar_t desktop[MAX_PATH] = { 0 }, programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desktop);
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    std::wstring lnkDesktop = std::wstring(desktop) + L"\\PerfMonitor.lnk";
-    std::wstring lnkMenu = std::wstring(programs) + L"\\PerfMonitor.lnk";
-    MakeShortcut(lnkDesktop, exePath, dir);
-    MakeShortcut(lnkMenu, exePath, dir);
+    MakeShortcut(std::wstring(desktop) + L"\\PerfMonitor.lnk", exePath, dir);
+    MakeShortcut(std::wstring(programs) + L"\\PerfMonitor.lnk", exePath, dir);
 
-    // uninstall registration (HKCU)
     HKEY hk = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PerfMonitor", 0, nullptr, 0, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
         wchar_t me[MAX_PATH] = { 0 }; GetModuleFileNameW(nullptr, me, MAX_PATH);
@@ -91,9 +129,11 @@ static bool DoUninstall() {
     DeleteFileW((std::wstring(desktop) + L"\\PerfMonitor.lnk").c_str());
     DeleteFileW((std::wstring(programs) + L"\\PerfMonitor.lnk").c_str());
     DeleteFileW((dir + L"\\PerfMonitor.exe").c_str());
+    DeleteFileW((dir + L"\\inpoutx64.dll").c_str());
     DeleteFileW((dir + L"\\res\\uprof_zen2_0x71.conf").c_str());
     RemoveDirectoryW((dir + L"\\res").c_str());
     RemoveDirectoryW(dir.c_str());
+    RemoveKernelDriver();
     RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PerfMonitor");
     return true;
 }
@@ -104,16 +144,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
     bool uninstall = lpCmdLine && wcsstr(lpCmdLine, L"/uninstall");
     if (uninstall) {
         DoUninstall();
-        if (!silent) MessageBoxW(nullptr, L"PerfMonitor 已卸载。", L"PerfMonitor", MB_ICONINFORMATION);
+        if (!silent) MessageBoxW(nullptr, L"PerfMonitor 已卸载（含内核驱动服务）。", L"PerfMonitor", MB_ICONINFORMATION);
         return 0;
     }
-    std::wstring exePath;
-    if (!DoInstall(silent, exePath)) {
+    std::wstring exePath, drvMsg;
+    if (!DoInstall(silent, exePath, drvMsg)) {
         MessageBoxW(nullptr, L"安装失败：无法写入安装目录。", L"PerfMonitor Setup", MB_ICONERROR);
         return 1;
     }
     if (!silent) {
-        int r = MessageBoxW(nullptr, L"PerfMonitor 安装完成！\n\n已创建桌面与开始菜单快捷方式。\n是否现在启动 PerfMonitor？", L"PerfMonitor Setup", MB_YESNO | MB_ICONINFORMATION);
+        std::wstring body = L"PerfMonitor 安装完成！\n\n已创建桌面与开始菜单快捷方式。";
+        if (!drvMsg.empty()) body += L"\n\n注意：硬件传感器内核驱动未就绪：" + drvMsg + L"\n（温度/电压将显示不可用）";
+        body += L"\n\n是否现在启动 PerfMonitor？";
+        int r = MessageBoxW(nullptr, body.c_str(), L"PerfMonitor Setup", MB_YESNO | MB_ICONINFORMATION);
         if (r == IDYES) ShellExecuteW(nullptr, L"open", exePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     return 0;
