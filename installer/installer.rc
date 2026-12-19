@@ -11,8 +11,8 @@ BEGIN
   BEGIN
     BLOCK "080404b0"
     BEGIN
-      VALUE "FileDescription", "PerfMonitor Setup"
-      VALUE "ProductName", "PerfMonitor"
+      VALUE "FileDescription", "男娘绒布球生命体征检测器 Setup"
+      VALUE "ProductName", "男娘绒布球生命体征检测器"
       VALUE "FileVersion", "1.0.0.0"
     END
   END

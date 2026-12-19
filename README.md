@@ -68,7 +68,9 @@ VID 1.394 V   内存带宽 14.61 GB/s   分支预测失误 6.17 ‰
 
 ## 安装
 
-运行 `PerfMonitor-Setup.exe`，需要管理员权限。安装到 `%LOCALAPPDATA%\Programs\PerfMonitor\`，自带 `inpoutx64` 驱动与 DLL，创建快捷方式。卸载时仅删除安装器自己创建的服务与文件。
+程序名称：男娘绒布球生命体征检测器（项目名仍为 PerfMonitor）。
+
+运行 `男娘绒布球生命体征检测器-Setup.exe`，需要管理员权限。安装到 `%LOCALAPPDATA%\Programs\PerfMonitor\`，自带 `inpoutx64` 驱动与 DLL，创建快捷方式。卸载时仅删除安装器自己创建的服务与文件。
 
 **唯一的外部依赖是 AMD uProf。** 它为 AMD 闭源软件，不能打包。未安装时程序仍可运行，只是没有 IPC、L3、分核心占用、内存带宽、分支预测失误率。
 
@@ -81,7 +83,7 @@ AMD uProf 下载：https://www.amd.com/zh-cn/developer/uprof.html （英文页�
    - `C:\Program Files\AMD\AMDuProf\bin\AMDuProfPcm.exe` 存在
    - `C:\Program Files\AMD\AMDuProf\bin\Data\Config\0x<family>_0x*.conf` 存在
    - 服务 `AMDProfilerLoadService` 处于运行状态（`sc query AMDProfilerLoadService`）
-3. 运行 `PerfMonitor-Setup.exe`，授予管理员权限。安装器注册并启动 `inpoutx64` 驱动。
+3. 运行 `男娘绒布球生命体征检测器-Setup.exe`，授予管理员权限。安装器注册并启动 `inpoutx64` 驱动。
 4. 启动 PerfMonitor，打开左侧「处理器」，确认「uProf 引擎: 已检测到 ✓」。未检测到时，使用「选择 AMDuProfPcm.exe…」指向第 2 步的路径。
 5. 配置按 CPUID 的 family / model 在 `Data\Config` 中匹配 `modellow` / `modelhigh` 范围（7950X → `0x19_0x6.conf`，9900X3D → `0x1a_0x4.conf`，3500X 走同家族放宽）。也可在处理器页「uProf 配置」中手动选择同家族配置，写入 `%LOCALAPPDATA%\PerfMonitor\uprof_conf.txt`。
 6. 验证：`%LOCALAPPDATA%\PerfMonitor\app.log` 中出现 `drain: N samples (… cores=N …)` 即采集成功。
@@ -96,7 +98,7 @@ AMD uProf 下载：https://www.amd.com/zh-cn/developer/uprof.html （英文页�
 Visual Studio Build Tools（MSVC x64）与 Windows SDK：
 
 ```bat
-build.bat            :: 输出 build\PerfMonitor.exe（vswhere 定位 vcvars64）
+build.bat            :: 输出 build\男娘绒布球生命体征检测器.exe（vswhere 定位 vcvars64）
 ```
 
 源码：`src\main.cpp`（UI、报告、引导）、`uprof.*`（uProf 采集与 CSV 解析）、`frames.*`（DXGI ETW 帧时间）、`sysmon.*`（PDH 与 SMN 温度 / VID）、`src\amd_models.h`（AMD 规格表，最高加速频率）、`installer\`（安装器）、`docs\`（截图、幻灯片、介绍视频）。

@@ -27,7 +27,7 @@ static void MakeShortcut(const std::wstring& lnk, const std::wstring& target, co
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&sl))) return;
     sl->SetPath(target.c_str());
     sl->SetWorkingDirectory(workdir.c_str());
-    sl->SetDescription(L"PerfMonitor 性能监视器");
+    sl->SetDescription(L"男娘绒布球生命体征检测器");
     IPersistFile* pf = nullptr;
     if (SUCCEEDED(sl->QueryInterface(IID_IPersistFile, (void**)&pf))) {
         pf->Save(lnk.c_str(), TRUE);
@@ -84,13 +84,13 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
     wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
     if (!ad[0]) return false;
     std::wstring base = std::wstring(ad) + L"\\Programs";
-    std::wstring dir = base + L"\\PerfMonitor";
+    std::wstring dir = base + L"\\男娘绒布球生命体征检测器";
     CreateDirectoryW(base.c_str(), nullptr);
     CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring resdir = dir + L"\\res";
     CreateDirectoryW(resdir.c_str(), nullptr);
 
-    std::wstring exePath = dir + L"\\PerfMonitor.exe";
+    std::wstring exePath = dir + L"\\男娘绒布球生命体征检测器.exe";
     std::wstring confPath = resdir + L"\\uprof_zen2_0x71.conf";
     std::wstring dllPath = dir + L"\\inpoutx64.dll";
     if (!ExtractRes(IDR_EXE, exePath)) return false;
@@ -102,14 +102,14 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
     wchar_t desktop[MAX_PATH] = { 0 }, programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desktop);
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    MakeShortcut(std::wstring(desktop) + L"\\PerfMonitor.lnk", exePath, dir);
-    MakeShortcut(std::wstring(programs) + L"\\PerfMonitor.lnk", exePath, dir);
+    MakeShortcut(std::wstring(desktop) + L"\\男娘绒布球生命体征检测器.lnk", exePath, dir);
+    MakeShortcut(std::wstring(programs) + L"\\男娘绒布球生命体征检测器.lnk", exePath, dir);
 
     HKEY hk = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PerfMonitor", 0, nullptr, 0, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
         wchar_t me[MAX_PATH] = { 0 }; GetModuleFileNameW(nullptr, me, MAX_PATH);
         std::wstring un = std::wstring(L"\"") + me + L"\" /uninstall";
-        std::wstring disp = L"PerfMonitor 性能监视器";
+        std::wstring disp = L"男娘绒布球生命体征检测器";
         RegSetValueExW(hk, L"DisplayName", 0, REG_SZ, (const BYTE*)disp.c_str(), (DWORD)((disp.size() + 1) * sizeof(wchar_t)));
         std::wstring ver = L"1.0";
         RegSetValueExW(hk, L"DisplayVersion", 0, REG_SZ, (const BYTE*)ver.c_str(), (DWORD)((ver.size() + 1) * sizeof(wchar_t)));
@@ -125,13 +125,13 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
 
 static bool DoUninstall() {
     wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
-    std::wstring dir = std::wstring(ad) + L"\\Programs\\PerfMonitor";
+    std::wstring dir = std::wstring(ad) + L"\\Programs\\男娘绒布球生命体征检测器";
     wchar_t desktop[MAX_PATH] = { 0 }, programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desktop);
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    DeleteFileW((std::wstring(desktop) + L"\\PerfMonitor.lnk").c_str());
-    DeleteFileW((std::wstring(programs) + L"\\PerfMonitor.lnk").c_str());
-    DeleteFileW((dir + L"\\PerfMonitor.exe").c_str());
+    DeleteFileW((std::wstring(desktop) + L"\\男娘绒布球生命体征检测器.lnk").c_str());
+    DeleteFileW((std::wstring(programs) + L"\\男娘绒布球生命体征检测器.lnk").c_str());
+    DeleteFileW((dir + L"\\男娘绒布球生命体征检测器.exe").c_str());
     DeleteFileW((dir + L"\\inpoutx64.dll").c_str());
     DeleteFileW((dir + L"\\res\\uprof_zen2_0x71.conf").c_str());
     RemoveDirectoryW((dir + L"\\res").c_str());
@@ -148,19 +148,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
     bool uninstall = lpCmdLine && wcsstr(lpCmdLine, L"/uninstall");
     if (uninstall) {
         DoUninstall();
-        if (!silent) MessageBoxW(nullptr, L"PerfMonitor 已卸载（含内核驱动服务）。", L"PerfMonitor", MB_ICONINFORMATION);
+        if (!silent) MessageBoxW(nullptr, L"男娘绒布球生命体征检测器 已卸载（含内核驱动服务）。", L"男娘绒布球生命体征检测器", MB_ICONINFORMATION);
         return 0;
     }
     std::wstring exePath, drvMsg;
     if (!DoInstall(silent, exePath, drvMsg)) {
-        MessageBoxW(nullptr, L"安装失败：无法写入安装目录。", L"PerfMonitor Setup", MB_ICONERROR);
+        MessageBoxW(nullptr, L"安装失败：无法写入安装目录。", L"男娘绒布球生命体征检测器 Setup", MB_ICONERROR);
         return 1;
     }
     if (!silent) {
-        std::wstring body = L"PerfMonitor 安装完成！\n\n已创建桌面与开始菜单快捷方式。";
+        std::wstring body = L"男娘绒布球生命体征检测器 安装完成！\n\n已创建桌面与开始菜单快捷方式。";
         if (!drvMsg.empty()) body += L"\n\n注意：硬件传感器内核驱动未就绪：" + drvMsg + L"\n（温度/电压将显示不可用）";
-        body += L"\n\n是否现在启动 PerfMonitor？";
-        int r = MessageBoxW(nullptr, body.c_str(), L"PerfMonitor Setup", MB_YESNO | MB_ICONINFORMATION);
+        body += L"\n\n是否现在启动 男娘绒布球生命体征检测器？";
+        int r = MessageBoxW(nullptr, body.c_str(), L"男娘绒布球生命体征检测器 Setup", MB_YESNO | MB_ICONINFORMATION);
         if (r == IDYES) ShellExecuteW(nullptr, L"open", exePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     return 0;
