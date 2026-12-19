@@ -701,6 +701,10 @@ static void DrawRepSpark(HDC dc, RECT r, const std::vector<float>& v, COLORREF c
 static void VecStats(const std::vector<float>& v, double& avg, double& p99, double& mx) {
     avg = p99 = mx = 0;
     if (v.empty()) return;
+    struct Ent { const void* p; size_t n; float f; float b; double avg, p99, mx; };
+    static Ent cache[256]; static int cn = 0;
+    float f0 = v.front(), b0 = v.back();
+    for (int i = 0; i < cn; ++i) if (cache[i].p == &v && cache[i].n == v.size() && cache[i].f == f0 && cache[i].b == b0) { avg = cache[i].avg; p99 = cache[i].p99; mx = cache[i].mx; return; }
     std::vector<float> s = v;
     double sum = 0; mx = s[0];
     for (float x : s) { sum += x; if (x > mx) mx = x; }
@@ -708,8 +712,8 @@ static void VecStats(const std::vector<float>& v, double& avg, double& p99, doub
     std::sort(s.begin(), s.end());
     size_t i = (size_t)std::min<double>((double)s.size() - 1.0, 0.99 * (double)(s.size() - 1));
     p99 = s[i];
+    if (cn < 256) cache[cn++] = Ent{ &v, v.size(), f0, b0, avg, p99, mx };
 }
-
 static void DrawReportCores(HDC dc, RECT rp, double now) {
     g_detSer = nullptr;
     const ReportDetail& d = g_st.detail;
@@ -1831,6 +1835,8 @@ void FeedFrames(AppState& st) {
     st.frame.p.clear();
     st.frame.p.reserve(vals.size());
     for (double v : vals) { t += v / 1000.0; st.frame.p.push_back({ t, v }); }
+    double cut = t - 120.0;
+    if (!st.frame.p.empty() && st.frame.p.front().t < cut) { size_t k = 0; while (k < st.frame.p.size() && st.frame.p[k].t < cut) ++k; st.frame.p.erase(st.frame.p.begin(), st.frame.p.begin() + k); }
 }
 
 static void FrameTick() {
@@ -2019,14 +2025,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc; GetClientRect(hwnd, &rc);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ old = SelectObject(mem, bmp);
+        static HDC mem = nullptr; static HBITMAP bmp = nullptr; static HGDIOBJ old = nullptr; static int bw = 0, bh = 0;
+        if (!mem) mem = CreateCompatibleDC(hdc);
+        if (!bmp || bw != rc.right || bh != rc.bottom) {
+            if (bmp) { SelectObject(mem, old); DeleteObject(bmp); }
+            bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+            old = SelectObject(mem, bmp); bw = rc.right; bh = rc.bottom;
+        }
         DrawAll(mem, rc, g_st);
         BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
         return 0;
     }
