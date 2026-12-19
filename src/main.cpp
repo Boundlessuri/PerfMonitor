@@ -1155,6 +1155,33 @@ static void RefreshPoll() {
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
+// Fallback when uProf is not delivering: derive per-core utilisation from
+// NtQuerySystemInformation(SystemProcessorPerformanceInformation).
+static void CoreUtilFallback(double now) {
+    if (!g_st.ipc.Empty()) return;
+    typedef LONG (WINAPI* NtQSI)(ULONG, PVOID, ULONG, PULONG);
+    static NtQSI fn = nullptr; static bool tried = false;
+    if (!tried) { tried = true; fn = (NtQSI)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"); }
+    if (!fn) return;
+    struct SPI { LARGE_INTEGER Idle, Kernel, User, Dpc, Interrupt; ULONG InterruptCount; };
+    SPI buf[64]; ULONG need = 0;
+    if (fn(8, buf, sizeof(buf), &need) != 0) return;
+    int n = (int)(need / sizeof(SPI)); if (n > 64) n = 64; if (n <= 0) return;
+    static unsigned long long prevIdle[64], prevBusy[64]; static bool has = false; static int prevN = 0;
+    if (g_st.util.size() < (size_t)n) g_st.util.resize(n);
+    for (int i = 0; i < n; ++i) {
+        unsigned long long idle = (unsigned long long)buf[i].Idle.QuadPart;
+        unsigned long long busy = (unsigned long long)(buf[i].Kernel.QuadPart + buf[i].User.QuadPart - buf[i].Idle.QuadPart);
+        if (has && i < prevN) {
+            unsigned long long di = idle - prevIdle[i], db = busy - prevBusy[i];
+            double tot = (double)(di + db);
+            if (tot > 0) g_st.util[i].Push(now, 100.0 * (double)db / tot);
+        }
+        prevIdle[i] = idle; prevBusy[i] = busy;
+    }
+    prevN = n; has = true; g_st.coresKnown = n;
+}
+
 static void SysTick() {
     { MEMORYSTATUSEX ms{ sizeof(MEMORYSTATUSEX) }; if (GlobalMemoryStatusEx(&ms)) g_st.memPct.Push(NowSec(), (double)ms.dwMemoryLoad); }
     SysMetrics m;
@@ -1166,10 +1193,9 @@ static void SysTick() {
             if (m.powerW > 0) g_st.power.Push(now, m.powerW);
             if (m.hasTemp) g_st.temp.Push(now, m.tempC);
             if (m.hasVid) g_st.vid.Push(now, m.vidV);
+            CoreUtilFallback(now);
         }
-        if (m.effMHz > 0 && g_st.ipc.Empty()) {
-            // no uProf data yet: still show live frequency
-        }
+        if (m.effMHz > 0 && g_st.ipc.Empty() && g_st.running) g_st.effFreq.Push(now, m.effMHz);
     }
 }
 
