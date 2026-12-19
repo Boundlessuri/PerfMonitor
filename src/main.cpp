@@ -848,8 +848,8 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     case 2: ex = L"帧时间越低越流畅；1% Low 反映最差那 1% 的帧，卡顿点是超过 max(1.35×平均, 12ms) 的帧。"; ad = L"卡顿点较多时，可依次排查后台叠加层、录屏、浏览器标签、电源计划与显卡驱动。"; break;
     case 3: ex = L"有效频率 = 基准频率 × PDH % Processor Performance；加速（turbo）时会高于基准，这是正常的。"; ad = L"有效频率长期低于基准频率，通常来自功耗或温度限制、或节能降频策略。"; break;
     case 4: ex = L"功耗是 CPU 封装（Package）的实时功率。"; ad = L"接近功耗墙时频率会回落；可在 BIOS 中检查 PBO / PPT 设置与散热条件。"; break;
-    case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"平均温度持续高于 72 °C 时建议检查散热；可通过降低电压（降压）与改善散热来降低温度。"; break;
-    case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"电压越高，功耗与温度越高；可降低电压（BIOS 负偏移），需自行验证稳定性。"; break;
+    case 5: ex = L"温度来自 CPU 的 Tctl/Tdie 传感器（SMN 0x59800，按 k10temp 公式解码）。"; ad = L"平均温度持续高于 72 °C 时：若平均电压高于 1.36 V，建议降低电压；低于 1.36 V 则建议检查散热。"; break;
+    case 6: ex = L"VID 电压来自 SVI2 TFN 遥测（SMN 0x5A010），1.550 − 0.00625 × code。"; ad = L"平均电压高于 1.36 V 时建议降低电压（BIOS 负偏移，需自行验证稳定性）；电压越高，功耗与温度越高。"; break;
     case 7: ex = L"分核占用是各核心的忙碌百分比（这里展示各核心的平均值）。"; ad = L"个别核心接近 100% 而其余核心空闲，属于单线程瓶颈，帧率受主线程限制。"; break;
     case 8: ex = L"内存占用是系统物理内存的使用比例。"; ad = L"内存占用接近上限时系统会频繁换页到磁盘，导致卡顿；可关闭后台程序或增加内存。"; break;
     default: ex = L"这份报告没有该指标的序列。"; ad = L"重新录制一份报告即可看到。"; break;
