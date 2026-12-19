@@ -53,6 +53,9 @@ static RECT g_selIntRect{}, g_selProcRect{};
 static std::vector<RECT> g_dropRects;
 static RECT g_onboardBtn{};
 static bool g_showOnboarding = true;
+static bool g_recording = false;
+static double g_recStart = 0.0;
+static RECT g_tourBtn{};
 static bool g_coreOn[16];
 static RECT g_coreRects[16];
 static std::wstring g_uprofPath;
@@ -374,7 +377,7 @@ static std::wstring ReportDir() {
     return d;
 }
 
-static void SaveReport() {
+static void SaveReport(double fromT) {
     if (g_st.ipc.p.size() < 2) return;
     SYSTEMTIME st; GetLocalTime(&st);
     wchar_t fn[96];
@@ -384,18 +387,20 @@ static void SaveReport() {
     if (_wfopen_s(&f, path.c_str(), L"w, ccs=UTF-8") != 0 || !f) return;
 
     double now = NowSec();
-    Stats ipc = CalcStats(g_st.ipc, now, 1e9);
-    Stats l3 = CalcStats(g_st.l3Pct, now, 1e9);
-    Stats lat = CalcStats(g_st.l3Lat, now, 1e9);
-    Stats fr = CalcStats(g_st.frame, now, 1e9);
-    Stats ef = CalcStats(g_st.effFreq, now, 1e9);
-    Stats pw = CalcStats(g_st.power, now, 1e9);
-    Stats tp = CalcStats(g_st.temp, now, 1e9);
-    Stats vd = CalcStats(g_st.vid, now, 1e9);
+    double win = (fromT > 0 && now > fromT) ? (now - fromT + 0.01) : 1e9;
+    Stats ipc = CalcStats(g_st.ipc, now, win);
+    Stats l3 = CalcStats(g_st.l3Pct, now, win);
+    Stats lat = CalcStats(g_st.l3Lat, now, win);
+    Stats fr = CalcStats(g_st.frame, now, win);
+    Stats ef = CalcStats(g_st.effFreq, now, win);
+    Stats pw = CalcStats(g_st.power, now, win);
+    Stats tp = CalcStats(g_st.temp, now, win);
+    Stats vd = CalcStats(g_st.vid, now, win);
 
     fwprintf(f, L"name=%04d-%02d-%02d %02d:%02d:%02d\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    fwprintf(f, L"samples=%d\n", (int)g_st.ipc.p.size());
-    fwprintf(f, L"duration=%.1f\n", g_st.ipc.p.back().t - g_st.ipc.p.front().t);
+    int recN = 0; for (auto& pt : g_st.ipc.p) if (pt.t >= fromT) ++recN;
+    fwprintf(f, L"samples=%d\n", recN);
+    { double dur = 0; if (recN >= 1) dur = g_st.ipc.p.back().t - fromT; if (dur < 0) dur = 0; fwprintf(f, L"duration=%.1f\n", dur); }
     fwprintf(f, L"ipc_avg=%.4f\nipc_p99=%.4f\n", ipc.avg, ipc.p99);
     fwprintf(f, L"l3_avg=%.3f\nl3_p99=%.3f\n", l3.avg, l3.p99);
     fwprintf(f, L"lat_avg=%.2f\n", lat.avg);
@@ -410,9 +415,10 @@ static void SaveReport() {
     auto dump = [&](const wchar_t* key, const Curve& c) {
         fwprintf(f, L"%s=", key);
         size_t n = c.p.size();
-        size_t step = n > 400 ? n / 400 : 1;
+        size_t s0 = 0; while (s0 < n && c.p[s0].t < fromT) ++s0;
+        size_t step = (n - s0) > 400 ? (n - s0) / 400 : 1;
         bool first = true;
-        for (size_t i = 0; i < n; i += step) {
+        for (size_t i = s0; i < n; i += step) {
             fwprintf(f, first ? L"%.4f" : L",%.4f", c.p[i].v);
             first = false;
         }
@@ -912,6 +918,9 @@ static void DrawStatus(HDC dc, RECT body, double now) {
 
 static void DrawTopControls(HDC dc, const RECT& rc) {
     bool upOk = GetFileAttributesW(GetUProfExePath().c_str()) != INVALID_FILE_ATTRIBUTES;
+    g_tourBtn = RECT{ rc.right - 850, 14, rc.right - 778, 46 };
+    FillRound(dc, g_tourBtn, C_CARD, C_BORDER, 12);
+    TextBox(dc, g_tourBtn, L"引导", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     g_uprofChip = RECT{ rc.right - 768, 14, rc.right - 636, 46 };
     FillRound(dc, g_uprofChip, upOk ? RGB(232, 244, 236) : RGB(238, 240, 251), upOk ? C_GREEN : C_RED, 12);
     TextBox(dc, g_uprofChip, upOk ? L"uProf ✓" : L"uProf ✗", upOk ? C_GREEN : C_RED, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -982,7 +991,7 @@ static void AlphaFill(HDC dc, const RECT& r, COLORREF col, BYTE alpha) {
 
 static double g_obT0 = 0.0;
 
-void StartCollection(); void StopCollection();
+void StartCollection(); void StopCollection(); void EnsureMonitor();
 
 static int g_tourStep = 0;
 static RECT g_tourNext{}, g_tourPrev{}, g_tourSkip{};
@@ -1087,7 +1096,8 @@ static void EndTour(HWND hwnd) {
     KillTimer(hwnd, 5);
     g_st.page = 0;
     g_resT0 = NowSec();
-    if (!g_st.running) StartCollection();
+    EnsureMonitor();
+    g_st.statusDetail = L"监控持续运行中；点 Start 开始记录一份报告。";
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -1176,6 +1186,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
         g_dropdown = 0;
         InvalidateRect(hwnd, nullptr, FALSE);
     }
+    if (PtInRect(&g_tourBtn, pt)) { g_tourStep = 0; g_obT0 = NowSec(); g_showOnboarding = true; g_st.page = 0; SetTimer(hwnd, 5, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); return; }
     if (PtInRect(&g_uprofChip, pt)) { g_dropdown = 0; g_st.page = 1; InvalidateRect(hwnd, nullptr, FALSE); return; }
     if (PtInRect(&g_selIntRect, pt)) { g_dropdown = (g_dropdown == 1) ? 0 : 1; InvalidateRect(hwnd, nullptr, FALSE); return; }
     if (PtInRect(&g_selProcRect, pt)) {
@@ -1383,61 +1394,58 @@ void StartCollection();
 void StopCollection();
 
 void StopCollection() {
-    SaveReport();
-    g_st.collector.Stop();
-    g_st.frames.Stop();
-    KillTimer(g_hwnd, 1);
-    g_st.running = false;
-    if (g_st.status != L"NO DATA") g_st.status = L"Stopped";
-    if (g_st.status != L"NO DATA") g_st.statusDetail = (g_st.ipc.p.size() >= 2) ? L"已停止，报告已保存。" : L"已停止。";
+    if (g_recording) SaveReport(g_recStart);
+    g_recording = false;
     SetWindowTextW(g_btn, L"Start");
+    g_st.statusDetail = L"监控持续运行中；点 Start 开始记录一份报告。";
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
+// Starts the always-on live monitor (idempotent).
+void EnsureMonitor() {
+    if (!g_st.running) {
+        int idx = g_selInterval;
+        if (idx < 0) idx = 1;
+        if (idx > 4) idx = 4;
+        int pid = 0;
+        if (g_selProc < 0 || g_selProc >= (int)g_procs.size()) {
+            g_selProc = -1;
+            g_st.targetLabel = L"全系统";
+        } else {
+            int pos = g_selProc;
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)g_procs[pos].pid);
+            if (!hp) { g_st.statusDetail = L"所选进程已退出，请重新选择目标。"; InvalidateRect(g_hwnd, nullptr, FALSE); return; }
+            CloseHandle(hp);
+            pid = g_procs[pos].pid;
+            g_st.targetLabel = g_procs[pos].name + L" (pid " + std::to_wstring(pid) + L")";
+        }
+        int roundSec = std::max(1, (kEff[idx] * 2) / 1000);
+        if (!g_st.collector.Start(kEff[idx], roundSec, pid)) {
+            g_st.statusDetail = L"uProf 启动失败：请到「处理器」页确认引擎路径（详见 app.log）。";
+            InvalidateRect(g_hwnd, nullptr, FALSE);
+            return;
+        }
+        g_st.targetPid = pid;
+        g_st.intervalMs = kEff[idx];
+        g_st.roundSec = roundSec;
+        g_st.tStart = NowSec();
+        g_st.running = true;
+        g_st.status = L"Collecting";
+        if (pid) g_st.frames.Start(pid);
+        SetTimer(g_hwnd, 1, 400, nullptr);
+    }
+}
+
+// Start button: begin recording a report (monitor keeps running).
 void StartCollection() {
-    int idx = g_selInterval;
-    if (idx < 0) idx = 1;
-    if (idx > 4) idx = 4;
-
-    int pid = 0;
-    if (g_selProc < 0 || g_selProc >= (int)g_procs.size()) {
-        g_selProc = -1;
-        g_st.targetLabel = L"全系统";
-    } else {
-        int pos = g_selProc;
-        HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)g_procs[pos].pid);
-        if (!hp) { g_st.statusDetail = L"所选进程已退出，请在「处理器」或顶部重新选择。"; InvalidateRect(g_hwnd, nullptr, FALSE); return; }
-        CloseHandle(hp);
-        pid = g_procs[pos].pid;
-        g_st.targetLabel = g_procs[pos].name + L" (pid " + std::to_wstring(pid) + L")";
-    }
-
-    // clear previous run data
-    g_st.ipc.Clear(); g_st.l3Pct.Clear(); g_st.l3Lat.Clear();
-    g_st.effFreq.Clear(); g_st.power.Clear(); g_st.temp.Clear(); g_st.vid.Clear();
-    g_st.frame.p.clear();
-    for (auto& c : g_st.util) c.Clear();
-    g_st.emptyRounds = 0;
-
-    int roundSec = std::max(1, (kEff[idx] * 2) / 1000);
-    if (!g_st.collector.Start(kEff[idx], roundSec, pid)) {
-        g_st.statusDetail = L"uProf 启动失败：请到「处理器」页确认引擎路径（详见 app.log）。";
-        InvalidateRect(g_hwnd, nullptr, FALSE);
-        return;
-    }
-    g_st.targetPid = pid;
-    g_st.intervalMs = kEff[idx];
-    g_st.roundSec = roundSec;
-    g_st.tStart = NowSec();
-    g_st.running = true;
-    g_st.status = L"Collecting";
-    if (pid) g_st.frames.Start(pid);
-    g_st.statusDetail = L"采集中…";
+    EnsureMonitor();
+    if (!g_st.running) return;
+    g_recStart = NowSec();
+    g_recording = true;
+    g_st.statusDetail = L"正在记录报告…（点 Stop 结束并保存到「报告」）";
     SetWindowTextW(g_btn, L"Stop");
-    SetTimer(g_hwnd, 1, 400, nullptr);
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
-
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
@@ -1493,7 +1501,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_COMMAND: {
         if (g_showOnboarding) return 0;
-        if (LOWORD(wp) == 1001) { if (g_st.running) StopCollection(); else StartCollection(); }
+        if (LOWORD(wp) == 1001) { if (g_recording) StopCollection(); else StartCollection(); }
         return 0;
     }
     case WM_LBUTTONDOWN: {
@@ -1506,7 +1514,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == 3) FrameTick();
         else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 5) { if (NowSec() - g_obT0 > 0.5) KillTimer(hwnd, 5); InvalidateRect(hwnd, nullptr, FALSE); }
-        else if (wp == 6) { KillTimer(hwnd, 6); if (!g_st.running) StartCollection(); }
+        else if (wp == 6) { KillTimer(hwnd, 6); if (!g_st.running) EnsureMonitor(); }
         return 0;
     case WM_ERASEBKGND:
         return 1;
