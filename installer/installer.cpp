@@ -101,7 +101,7 @@ static bool DoInstall(bool silent, std::wstring& outExe, std::wstring& drvMsg) {
 
     wchar_t programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    MakeShortcut(std::wstring(programs) + L"\\男娘绒布球生命体征检测器.lnk", exePath, dir);
+    MakeShortcut(std::wstring(programs) + L"\\PerfMonitor.lnk", exePath, dir);
 
     HKEY hk = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PerfMonitor", 0, nullptr, 0, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
@@ -126,7 +126,7 @@ static bool DoUninstall() {
     std::wstring dir = std::wstring(ad) + L"\\Programs\\男娘绒布球生命体征检测器";
     wchar_t programs[MAX_PATH] = { 0 };
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, programs);
-    DeleteFileW((std::wstring(programs) + L"\\男娘绒布球生命体征检测器.lnk").c_str());
+    DeleteFileW((std::wstring(programs) + L"\\PerfMonitor.lnk").c_str());
     DeleteFileW((dir + L"\\男娘绒布球生命体征检测器.exe").c_str());
     DeleteFileW((dir + L"\\inpoutx64.dll").c_str());
     DeleteFileW((dir + L"\\res\\uprof_zen2_0x71.conf").c_str());
