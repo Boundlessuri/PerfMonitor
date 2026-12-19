@@ -1657,7 +1657,7 @@ void DrawAll(HDC dc, const RECT& rc, AppState& st) {
     const wchar_t* titles[3] = { L"监控", L"处理器", L"报告" };
     TextAt(dc, SIDEBAR_W + 16, 12, titles[st.page], C_TEXT, g_fTitle);
     { RECT sr{ SIDEBAR_W + 16, 46, rc.right - 860, 64 };
-      const wchar_t* stxt = (st.page == 0) ? st.statusDetail.c_str() : (st.page == 1 ? L"先选处理器，再决定观察哪些核心" : L"历史采集整理成报告，点开任意一项看详情");
+      const wchar_t* stxt = (st.page == 0) ? st.statusDetail.c_str() : (st.page == 1 ? L"先选处理器，再决定观察哪些核心" : L"历史采集整理成报告，可按指标查看详情");
       if (stxt && *stxt) TextBox(dc, sr, stxt, C_MUTED, g_fTiny, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX); }
 
     DrawTopControls(dc, rc);
@@ -1876,7 +1876,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 
         g_st.status = L"Idle";
-        g_st.statusDetail = L"打开页面就在记录，按 Start 另存一份报告。";
+        g_st.statusDetail = L"实时记录，窗口长度可切换";
         { wchar_t mp2[MAX_PATH] = { 0 }; GetModuleFileNameW(nullptr, mp2, MAX_PATH); bool na = false; for (const wchar_t* pp = mp2; *pp; ++pp) if (*pp >= 128) { na = true; break; } if (na) g_st.statusDetail = L"⚠ 程序在含中文的路径下：uProf 无法生成报告。请把整个文件夹移到纯英文路径（如 C:\\PerfMonitor）再运行。"; }
         SetTimer(hwnd, 2, 1000, nullptr);
         SetTimer(hwnd, 3, 500, nullptr);
