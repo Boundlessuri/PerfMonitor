@@ -47,6 +47,10 @@ static RECT g_repBackRect{};
 static int g_repCoreSel = -1;
 static RECT g_repCoreRects[64]{};
 static RECT g_repReplay{};
+static bool g_cardOn[10] = { true, true, true, true, true, true, true, true, true, true };
+static bool g_cardPanel = false;
+static RECT g_cardBtn{}, g_cardRows[10]{};
+static const wchar_t* kCardNames[10] = { L"IPC", L"L3 缺失率", L"分核心占用", L"帧时间", L"CPU 有效频率", L"功耗", L"温度", L"VID 电压", L"内存带宽", L"分支预测失误" };
 static POINT g_mousePos{};
 static RECT g_detPlot{};
 static const std::vector<float>* g_detSer = nullptr;
@@ -307,6 +311,11 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
         y += 50;
     }
 
+    if (g_st.page == 0) {
+        g_cardBtn = RECT{ 12, rc.bottom - 104, SIDEBAR_W - 12, rc.bottom - 68 };
+        FillRound(dc, g_cardBtn, C_CARD, C_BORDER, 8);
+        TextBox(dc, g_cardBtn, L"选择监控指标", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else g_cardBtn = RECT{ 0, 0, 0, 0 };
     // bottom: running state
     int by = rc.bottom - 60;
     HBRUSH stb = CreateSolidBrush(g_st.running ? C_GREEN : RGB(154, 160, 170));
@@ -320,51 +329,57 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
 // ---------------- pages ----------------
 static void DrawMonitor(HDC dc, RECT body, double now) {
     const int gap = 10;
+    int vis[10]; int nv = 0;
+    for (int i = 0; i < 10; ++i) if (g_cardOn[i]) vis[nv++] = i;
+    int rows = (nv + 1) / 2; if (rows < 1) rows = 1;
     int cw = (body.right - body.left - gap) / 2;
-    int ch = (body.bottom - body.top - 4 * gap) / 5;
-    auto cell = [&](int col, int row) -> RECT {
-        int x = body.left + col * (cw + gap);
-        int y = body.top + row * (ch + gap);
-        return RECT{ x, y, x + cw, y + ch };
+    int ch = (body.bottom - body.top - (rows - 1) * gap) / rows;
+    auto rectOf = [&](int id) -> RECT {
+        for (int k = 0; k < nv; ++k) if (vis[k] == id) {
+            int col = k % 2, row = k / 2;
+            int x = body.left + col * (cw + gap);
+            int y = body.top + row * (ch + gap);
+            return RECT{ x, y, x + cw, y + ch };
+        }
+        return RECT{ 0, 0, 0, 0 };
     };
-
     wchar_t val[64], sub[128];
-    // row 0
-    {
+    if (nv == 0) {
+        RECT tr{ body.left, body.top + 40, body.right, body.top + 90 };
+        TextBox(dc, tr, L"没有勾选任何监控指标。点左下角「选择监控指标」勾选要显示的项目。", C_MUTED, g_fBody, DT_CENTER | DT_SINGLELINE);
+    }
+    if (g_cardOn[0]) {
         Stats s = CalcStats(g_st.ipc, now, kWin);
         swprintf_s(val, L"%.3f", g_st.ipc.Last());
         swprintf_s(sub, L"avg %.3f  p99 %.3f  max %.3f", s.avg, s.p99, s.mx);
-        DrawChartCard(dc, cell(0, 0), L"IPC  每周期指令数", val, sub, g_st.ipc, now, C_ACCENT, 0, true, 2, L"");
+        DrawChartCard(dc, rectOf(0), L"IPC  每周期指令数", val, sub, g_st.ipc, now, C_ACCENT, 0, true, 2, L"");
     }
-    {
+    if (g_cardOn[1]) {
         Stats s = CalcStats(g_st.l3Pct, now, kWin);
         swprintf_s(val, L"%.2f%%", g_st.l3Pct.Last());
         swprintf_s(sub, L"avg %.2f  p99 %.2f  max %.2f", s.avg, s.p99, s.mx);
-        DrawChartCard(dc, cell(1, 0), L"L3 缺失率 (%)", val, sub, g_st.l3Pct, now, C_ORANGE, 100, false, 0, L"");
+        DrawChartCard(dc, rectOf(1), L"L3 缺失率 (%)", val, sub, g_st.l3Pct, now, C_ORANGE, 100, false, 0, L"");
     }
-    // row 1
-    DrawCoreCard(dc, cell(0, 1), now);
-    {
+    if (g_cardOn[2]) DrawCoreCard(dc, rectOf(2), now);
+    if (g_cardOn[3]) {
         Stats s = CalcStats(g_st.frame, now, kWin);
         swprintf_s(val, L"%.2f ms", g_st.frame.Last());
         swprintf_s(sub, L"avg %.2f  p99 %.2f  max %.2f  (%d 帧)", s.avg, s.p99, s.mx, s.n);
-        DrawChartCard(dc, cell(1, 1), L"帧时间 (ms)", val, sub, g_st.frame, now, C_GREEN, 0, true, 2, L"");
+        DrawChartCard(dc, rectOf(3), L"帧时间 (ms)", val, sub, g_st.frame, now, C_GREEN, 0, true, 2, L"");
     }
-    // row 2
-    {
+    if (g_cardOn[4]) {
         Stats s = CalcStats(g_st.effFreq, now, kWin);
         swprintf_s(val, L"%.0f MHz", g_st.effFreq.Last());
         swprintf_s(sub, L"avg %.0f  p99 %.0f  max %.0f  基准 %.0f", s.avg, s.p99, s.mx, g_st.sys.BaseMHz());
-        DrawChartCard(dc, cell(0, 2), L"CPU 有效频率 (MHz)", val, sub, g_st.effFreq, now, C_CYAN, 0, true, 0, L"");
+        DrawChartCard(dc, rectOf(4), L"CPU 有效频率 (MHz)", val, sub, g_st.effFreq, now, C_CYAN, 0, true, 0, L"");
     }
-    {
+    if (g_cardOn[5]) {
         Stats s = CalcStats(g_st.power, now, kWin);
         swprintf_s(val, L"%.1f W", g_st.power.Last());
         swprintf_s(sub, L"avg %.1f  p99 %.1f  max %.1f", s.avg, s.p99, s.mx);
-        DrawChartCard(dc, cell(1, 2), L"功耗 (W)", val, sub, g_st.power, now, C_PURPLE, 0, true, 1, L"");
+        DrawChartCard(dc, rectOf(5), L"功耗 (W)", val, sub, g_st.power, now, C_PURPLE, 0, true, 1, L"");
     }
-    // row 3: temp / vid (unavailable here)
-    {
+    if (g_cardOn[6]) {
         Stats s = CalcStats(g_st.temp, now, kWin);
         bool ok = !g_st.temp.Empty();
         swprintf_s(val, ok ? L"%.1f °C" : L"不可用", g_st.temp.Last());
@@ -374,32 +389,43 @@ static void DrawMonitor(HDC dc, RECT body, double now) {
             if (g_st.sysLast.ccdCount > 1) { wchar_t c2[40]; swprintf_s(c2, L" / CCD2 %.1f", g_st.sysLast.ccd[1]); wcscat_s(ccd, c2); }
             wcscat_s(sub, ccd);
         }
-        DrawChartCard(dc, cell(0, 3), L"温度 (°C)", val, sub, g_st.temp, now, C_RED, 0, true, 1, L"");
+        DrawChartCard(dc, rectOf(6), L"温度 (°C)", val, sub, g_st.temp, now, C_RED, 0, true, 1, L"");
     }
-    {
+    if (g_cardOn[7]) {
         Stats s = CalcStats(g_st.vid, now, kWin);
         bool ok = !g_st.vid.Empty();
         swprintf_s(val, ok ? L"%.3f V" : L"不可用", g_st.vid.Last());
         swprintf_s(sub, ok ? L"avg %.3f  p99 %.3f  max %.3f" : L"需要 SVI2 传感器驱动", s.avg, s.p99, s.mx);
-        DrawChartCard(dc, cell(1, 3), L"VID 电压 (V)", val, sub, g_st.vid, now, C_YELLOW, 0, true, 3, L"");
+        DrawChartCard(dc, rectOf(7), L"VID 电压 (V)", val, sub, g_st.vid, now, C_YELLOW, 0, true, 3, L"");
     }
-    {
+    if (g_cardOn[8]) {
         Stats s = CalcStats(g_st.memBw, now, kWin);
         bool ok = !g_st.memBw.Empty();
         swprintf_s(val, ok ? L"%.2f GB/s" : L"不可用", g_st.memBw.Last());
         swprintf_s(sub, ok ? L"avg %.2f  p99 %.2f  max %.2f" : L"uProf 未提供该指标", s.avg, s.p99, s.mx);
-        DrawChartCard(dc, cell(0, 4), L"内存带宽 (GB/s)", val, sub, g_st.memBw, now, C_CYAN, 0, true, 2, L"");
+        DrawChartCard(dc, rectOf(8), L"内存带宽 (GB/s)", val, sub, g_st.memBw, now, C_CYAN, 0, true, 2, L"");
     }
-    {
+    if (g_cardOn[9]) {
         Stats s = CalcStats(g_st.brMiss, now, kWin);
         bool ok = !g_st.brMiss.Empty();
         swprintf_s(val, ok ? L"%.2f ‰" : L"不可用", g_st.brMiss.Last());
         swprintf_s(sub, ok ? L"avg %.2f  p99 %.2f  max %.2f" : L"uProf 未提供该指标", s.avg, s.p99, s.mx);
-        DrawChartCard(dc, cell(1, 4), L"分支预测失误 (‰ 每千条指令)", val, sub, g_st.brMiss, now, C_ORANGE, 0, true, 1, L"");
+        DrawChartCard(dc, rectOf(9), L"分支预测失误 (‰ 每千条指令)", val, sub, g_st.brMiss, now, C_ORANGE, 0, true, 1, L"");
+    }
+    if (g_cardPanel) {
+        RECT pn{ body.right - 320, body.top + 8, body.right - 8, body.top + 8 + 40 + 10 * 30 + 10 };
+        FillRound(dc, pn, C_CARD, C_BORDER, 12);
+        TextAt(dc, pn.left + 14, pn.top + 10, L"选择显示的监控指标（点击勾选/取消）", C_TEXT, g_fBody);
+        for (int i = 0; i < 10; ++i) {
+            RECT r{ pn.left + 8, pn.top + 40 + i * 30, pn.right - 8, pn.top + 40 + i * 30 + 28 };
+            g_cardRows[i] = r;
+            if (g_cardOn[i]) FillRound(dc, r, C_SELBG, C_SELBG, 6);
+            wchar_t lbl[80]; swprintf_s(lbl, L"%s %s", g_cardOn[i] ? L"[x]" : L"[  ]", kCardNames[i]);
+            TextAt(dc, r.left + 10, r.top + 5, lbl, g_cardOn[i] ? C_TEXT : C_MUTED, g_fSmall);
+        }
     }
 }
 
-// ---------------- reports ----------------
 static std::wstring ReportDir() {
     wchar_t buf[MAX_PATH] = { 0 };
     GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
@@ -1479,6 +1505,24 @@ static void DrawProcessor(HDC dc, RECT body, double now) {
     TextBox(dc, g_uprofBtn, L"选择 AMDuProfPcm.exe…", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
+static void SaveCardPrefs() {
+    wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
+    std::wstring dir = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring p = dir + L"\\cards.txt";
+    FILE* f = nullptr; if (_wfopen_s(&f, p.c_str(), L"w, ccs=UTF-8") == 0 && f) {
+        for (int i = 0; i < 10; ++i) fwprintf(f, i == 9 ? L"%d" : L"%d,", g_cardOn[i] ? 1 : 0);
+        fclose(f);
+    }
+}
+static void LoadCardPrefs() {
+    wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
+    std::wstring p = std::wstring(ad) + L"\\PerfMonitor\\cards.txt";
+    FILE* f = nullptr; if (_wfopen_s(&f, p.c_str(), L"r, ccs=UTF-8") != 0 || !f) return;
+    wchar_t buf[256] = { 0 };
+    if (fgetws(buf, 256, f)) { int idx = 0; wchar_t* ctx = nullptr; wchar_t* tok = wcstok(buf, L",\r\n", &ctx); while (tok && idx < 10) { g_cardOn[idx++] = (_wtoi(tok) != 0); tok = wcstok(nullptr, L",\r\n", &ctx); } }
+    fclose(f);
+}
+
 static void SaveCorePrefs() {
     wchar_t ad[MAX_PATH] = { 0 }; GetEnvironmentVariableW(L"LOCALAPPDATA", ad, MAX_PATH);
     std::wstring dir = std::wstring(ad) + L"\\PerfMonitor"; CreateDirectoryW(dir.c_str(), nullptr);
@@ -1500,6 +1544,13 @@ static void LoadCorePrefs() {
     fclose(f);
 }
 static void HandleClick(HWND hwnd, int x, int y) {
+    { POINT cp{ x, y };
+      if (g_cardPanel) {
+          for (int i = 0; i < 10; ++i) if (PtInRect(&g_cardRows[i], cp)) { g_cardOn[i] = !g_cardOn[i]; SaveCardPrefs(); InvalidateRect(hwnd, nullptr, FALSE); return; }
+          g_cardPanel = false; InvalidateRect(hwnd, nullptr, FALSE); return;
+      }
+      if (g_st.page == 0 && PtInRect(&g_cardBtn, cp)) { g_cardPanel = true; InvalidateRect(hwnd, nullptr, FALSE); return; }
+    }
     POINT pt{ x, y };
     if (g_showOnboarding) {
         if (PtInRect(&g_tourSkip, pt)) { EndTour(hwnd); return; }
@@ -1813,6 +1864,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         for (int i = 0; i < kMaxCores; ++i) g_coreOn[i] = true;
         { SYSTEM_INFO si{}; GetSystemInfo(&si); g_st.coresKnown = (int)si.dwNumberOfProcessors; if (g_st.coresKnown < 1) g_st.coresKnown = 1; if (g_st.coresKnown > kMaxCores) g_st.coresKnown = kMaxCores; }
         LoadCorePrefs();
+        LoadCardPrefs();
         g_selProc = -1;
 
         wchar_t appdata[MAX_PATH] = { 0 };
@@ -1857,6 +1909,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         if (g_showOnboarding) return 0;
         if (LOWORD(wp) == 1001) { if (g_recording) StopCollection(); else StartCollection(); }
+        return 0;
+    }
+    case WM_KEYDOWN: {
+        if (g_showOnboarding) { if (wp == VK_ESCAPE) EndTour(hwnd); return 0; }
+        if (wp == '1') { g_st.page = 0; g_repDetail = -1; g_repCoreSel = -1; g_cardPanel = false; InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == '2') { g_st.page = 1; g_repDetail = -1; g_cardPanel = false; InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == '3') { g_st.page = 2; g_repDetail = -1; g_repCoreSel = -1; g_cardPanel = false; LoadReports(); if (g_st.selReport < 0 && !g_st.reports.empty()) { g_st.selReport = 0; LoadReportDetail(0); } g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == 'S') { if (g_recording) StopCollection(); else StartCollection(); }
+        else if (wp == 'R') { g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == VK_ESCAPE) { if (g_cardPanel) g_cardPanel = false; else if (g_repDetail >= 0) { if (g_repDetail == 7 && g_repCoreSel >= 0) g_repCoreSel = -1; else { g_repDetail = -1; g_repCoreSel = -1; } g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); } InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     }
     case WM_MOUSEMOVE: {
