@@ -307,7 +307,7 @@ static void DrawSidebar(HDC dc, const RECT& rc) {
     SelectObject(dc, op); DeleteObject(pen);
 
     TextAt(dc, 18, 18, L"PerfMonitor", C_TEXT, g_fTitle);
-    TextAt(dc, 18, 42, L"CPU 性能监视器", C_MUTED, g_fTiny);
+    TextAt(dc, 18, 42, L"性能监视器", C_MUTED, g_fTiny);
 
     const wchar_t* names[3] = { L"监控", L"处理器", L"报告" };
     int y = 92;
