@@ -662,9 +662,10 @@ static void DrawReportCores(HDC dc, RECT rp, double now) {
       if (bn > 0) swprintf_s(sub, L"均值 %.1f%% · 最忙 C%d %.1f%% · 最闲 C%d %.1f%% · 样本 %d", tot / bn, busiest, bv, idlest, lv, samples);
       else swprintf_s(sub, L"共 0 个核心");
       TextAt(dc, rp.left + 18, rp.top + 78, sub, C_MUTED, g_fSmall); }
-    int cols = 4, gx = 10, gy = 10;
+    int n0 = (int)d.coreSeries.size();
+    int cols = (n0 > 20) ? 8 : 4, gx = 10, gy = 10;
     int cw = (rp.right - rp.left - 36 - (cols - 1) * gx) / cols;
-    int chh = 112;
+    int chh = (cols > 4) ? 72 : 112;
     int top = rp.top + 106;
     int n = (int)d.coreSeries.size();
     for (int i = 0; i < n && i < 64; ++i) {
@@ -858,7 +859,7 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     FillRound(dc, b1, C_BG, C_BORDER, 12);
     TextAt(dc, b1.left + 16, b1.top + 10, L"说明", C_TEXT, g_fBody);
     RECT t1{ b1.left + 16, b1.top + 36, b1.right - 16, b1.bottom - 8 };
-    TextBox(dc, t1, ad.c_str(), C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK);
+    { std::wstring both = ex; if (!both.empty() && !ad.empty()) both += L"  "; both += ad; TextBox(dc, t1, both.c_str(), C_MUTED, g_fSmall, DT_LEFT | DT_WORDBREAK); }
 }
 
 static void DrawReports(HDC dc, RECT body, double now) {
@@ -1825,7 +1826,7 @@ void EnsureMonitor() {
             pid = g_procs[pos].pid;
             g_st.targetLabel = g_procs[pos].name + L" (pid " + std::to_wstring(pid) + L")";
         }
-        int roundSec = std::max(1, (kEff[idx] * 2) / 1000);
+        int roundSec = 5;
         if (!g_st.collector.Start(kEff[idx], roundSec, pid)) {
             g_st.statusDetail = L"uProf 启动失败：请到「处理器」页确认引擎路径（详见 app.log）。";
             InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -1934,7 +1935,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == 1) RefreshPoll();
-        else if (wp == 2) { SysTick(); if (!IsIconic(hwnd)) InvalidateRect(hwnd, nullptr, FALSE); }
+        else if (wp == 2) { SysTick(); if (!IsIconic(hwnd) && g_st.page == 0) InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 3) FrameTick();
         else if (wp == 4) { if (NowSec() - g_resT0 > 1.8) KillTimer(hwnd, 4); if (!IsIconic(hwnd)) InvalidateRect(hwnd, nullptr, FALSE); }
         else if (wp == 5) { if (NowSec() - g_obT0 > 0.5) KillTimer(hwnd, 5); InvalidateRect(hwnd, nullptr, FALSE); }

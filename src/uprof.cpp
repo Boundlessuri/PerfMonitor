@@ -271,6 +271,8 @@ static bool StageConfig(std::wstring& outConf, std::wstring& err) {
     wchar_t name[64];
     swprintf_s(name, L"uprof_auto_%x_%x.conf", fam, model);
     std::wstring dst = WorkFile(name);
+    static int cFam = -1, cModel = -1; static std::wstring cOut;
+    if (fam == cFam && model == cModel && !cOut.empty() && GetFileAttributesW(cOut.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = cOut; return true; }
 
     std::wstring cfgDir = L"C:\\Program Files\\AMD\\AMDuProf\\bin\\Data\\Config";
     {
@@ -316,12 +318,12 @@ static bool StageConfig(std::wstring& outConf, std::wstring& err) {
         FILE* g = nullptr; if (_wfopen_s(&g, dst.c_str(), L"wb") == 0 && g) { fwrite(s.data(), 1, s.size(), g); fclose(g); }
         return GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES;
     };
-    if (!exactMatch.empty() && stageCopy(exactMatch, false)) { outConf = dst; return true; }
-    if (!nearMatch.empty() && stageCopy(nearMatch, true)) { outConf = dst; return true; }
+    if (!exactMatch.empty() && stageCopy(exactMatch, false)) { cFam = fam; cModel = model; cOut = dst; outConf = dst; return true; }
+    if (!nearMatch.empty() && stageCopy(nearMatch, true)) { cFam = fam; cModel = model; cOut = dst; outConf = dst; return true; }
     if (fam == 0x17) {
         std::wstring src = ExeDir() + L"\\res\\uprof_zen2_0x71.conf";
         if (GetFileAttributesW(src.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            if (CopyFileW(src.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { outConf = dst; return true; }
+            if (CopyFileW(src.c_str(), dst.c_str(), FALSE) || GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) { cFam = fam; cModel = model; cOut = dst; outConf = dst; return true; }
         }
     }
     { wchar_t dbg[700]; swprintf_s(dbg, L"找不到适用于 family %x model %x 的 uProf 配置（%s）", fam, model, cfgDir.c_str()); err = dbg; }
