@@ -44,6 +44,8 @@ static std::vector<RECT> g_repRects;
 static int g_repDetail = -1;
 static RECT g_repCardRects[9]{};
 static RECT g_repBackRect{};
+static int g_repCoreSel = -1;
+static RECT g_repCoreRects[64]{};
 static std::vector<RECT> g_repSparkIpcs, g_repSparkFrames;
 
 struct ProcEntry { int pid; std::wstring name; std::wstring title; };
@@ -601,6 +603,43 @@ static void VecStats(const std::vector<float>& v, double& avg, double& p99, doub
     p99 = s[i];
 }
 
+static void DrawReportCores(HDC dc, RECT rp, double now) {
+    const ReportDetail& d = g_st.detail;
+    g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
+    FillRound(dc, g_repBackRect, C_BG, C_BORDER, 8);
+    TextBox(dc, g_repBackRect, L"← 返回报告", C_TEXT, g_fSmall, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    TextAt(dc, rp.left + 136, rp.top + 12, L"报告 / 分核占用", C_MUTED, g_fSmall);
+    TextAt(dc, rp.left + 18, rp.top + 46, L"分核占用 · 各核心", C_TEXT, g_fH1);
+    wchar_t sub[128]; swprintf_s(sub, L"共 %d 个核心 · 点某个核心查看它的时间序列", (int)d.coreSeries.size());
+    TextAt(dc, rp.left + 18, rp.top + 78, sub, C_MUTED, g_fSmall);
+    int cols = 4, gx = 10, gy = 10;
+    int cw = (rp.right - rp.left - 36 - (cols - 1) * gx) / cols;
+    int chh = 112;
+    int top = rp.top + 106;
+    int n = (int)d.coreSeries.size();
+    for (int i = 0; i < n && i < 64; ++i) {
+        int cx = i % cols, cy = i / cols;
+        RECT r{ rp.left + 18 + cx * (cw + gx), top + cy * (chh + gy), rp.left + 18 + cx * (cw + gx) + cw, top + cy * (chh + gy) + chh };
+        if (r.bottom > rp.bottom - 12) break;
+        g_repCoreRects[i] = r;
+        FillRound(dc, r, C_BG, C_BORDER, 10);
+        wchar_t nm[24]; swprintf_s(nm, L"C%d", i);
+        TextAt(dc, r.left + 12, r.top + 8, nm, C_TEXT, g_fBody);
+        const std::vector<float>& cs = d.coreSeries[i];
+        double avg = 0, p99 = 0, mx = 0; VecStats(cs, avg, p99, mx);
+        wchar_t vb[32]; swprintf_s(vb, cs.empty() ? L"—" : L"%.1f %%", avg);
+        TextAt(dc, r.right - 74, r.top + 8, vb, C_TEXT, g_fSmall);
+        RECT sp{ r.left + 10, r.top + 40, r.right - 10, r.bottom - 8 };
+        if (cs.size() >= 2) {
+            double sp0 = now - g_resT0 - 0.12 - (i % 4) * 0.07;
+            double spP = sp0 <= 0 ? 0.0 : (sp0 >= 0.86 ? 1.0 : sp0 / 0.86);
+            double se = spP <= 0 ? 0.0 : (spP >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * spP));
+            DrawRepSpark(dc, sp, cs, C_CYAN, se);
+        }
+    }
+    if (n == 0) { RECT tr{ rp.left + 18, top, rp.right - 18, top + 40 }; TextBox(dc, tr, L"这份报告没有保存各核心的占用序列。", C_MUTED, g_fBody, DT_LEFT | DT_WORDBREAK); }
+}
+
 static void DrawReportDetail(HDC dc, RECT rp, double now) {
     const ReportDetail& d = g_st.detail;
     int idx = g_repDetail;
@@ -609,6 +648,13 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
     const wchar_t* name = L"";
     const wchar_t* unit = L"";
     int dec = 2; COLORREF col = C_ACCENT;
+    if (idx == 7 && g_repCoreSel < 0) { DrawReportCores(dc, rp, now); return; }
+    if (idx == 7 && g_repCoreSel >= 0) {
+        static wchar_t s_coreName[40];
+        swprintf_s(s_coreName, L"核心 C%d 占用", g_repCoreSel);
+        name = s_coreName; dec = 1; col = C_CYAN; unit = L" %";
+        if (g_repCoreSel < (int)d.coreSeries.size()) ser = &d.coreSeries[g_repCoreSel];
+    } else
     switch (idx) {
     case 0: name = L"IPC（每周期指令数）"; ser = &d.ipcSeries; dec = 3; col = C_ACCENT; break;
     case 1: name = L"L3 缺失率"; ser = &d.l3Series; dec = 2; col = C_ORANGE; unit = L" %"; break;
@@ -1446,7 +1492,7 @@ static void HandleClick(HWND hwnd, int x, int y) {
     for (int i = 0; i < 3; ++i) {
         if (PtInRect(&g_navRects[i], pt)) {
             if (g_st.page != i) {
-                g_repDetail = -1; g_st.page = i;
+                g_repDetail = -1; g_repCoreSel = -1; g_st.page = i;
                 if (i == 2) { LoadReports(); if (g_st.selReport < 0 && !g_st.reports.empty()) { g_st.selReport = 0; LoadReportDetail(0); } g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); }
             }
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -1455,14 +1501,20 @@ static void HandleClick(HWND hwnd, int x, int y) {
     }
     if (g_st.page == 2) {
         for (size_t i = 0; i < g_repRects.size(); ++i) {
-            if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); g_repDetail = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_repRects[i], pt)) { g_st.selReport = (int)i; LoadReportDetail((int)i); g_repDetail = -1; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
         if (g_repDetail >= 0) {
-            if (PtInRect(&g_repBackRect, pt)) { g_repDetail = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); }
+            if (PtInRect(&g_repBackRect, pt)) {
+                if (g_repDetail == 7 && g_repCoreSel >= 0) g_repCoreSel = -1;
+                else { g_repDetail = -1; g_repCoreSel = -1; }
+                g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (g_repDetail == 7 && g_repCoreSel < 0) {
+                for (int i = 0; i < 64; ++i) if (PtInRect(&g_repCoreRects[i], pt)) { g_repCoreSel = i; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            }
             return;
         }
         for (int i = 0; i < 9; ++i) {
-            if (PtInRect(&g_repCardRects[i], pt)) { g_repDetail = i; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
+            if (PtInRect(&g_repCardRects[i], pt)) { g_repDetail = i; g_repCoreSel = -1; g_resT0 = NowSec(); SetTimer(hwnd, 4, 30, nullptr); InvalidateRect(hwnd, nullptr, FALSE); break; }
         }
     } else if (g_st.page == 1) {
         if (PtInRect(&g_uprofBtn, pt)) {
