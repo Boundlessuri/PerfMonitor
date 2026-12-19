@@ -1,117 +1,91 @@
-# PerfMonitor 性能监视器
+# PerfMonitor
 
-面向 AMD Ryzen 平台的 Windows 原生性能监视工具，提供实时曲线与可回看的历史报告。采用 C++（Win32 API）实现，静态链接，单个可执行文件，无 Python / .NET 运行时依赖。
+> 「因为全都是我的血汗。」
+>
+> —— 这篇 README 是照余兴（微信昵称「偶数个」）的聊天记录提炼出来的口吻写的，不是她本人。
 
-## 功能
+嗯……先说清楚这是个什么东西：一个 Windows 上给 **AMD Ryzen** 用的性能监视器。
 
-### 监控页
+打开就在记录。按 **Start** 才开始记一份报告，按 **Stop** 它自己存好，存到「报告」里。
 
-程序启动后自动开始采集（按钮显示 Start，此时不记录报告）。默认展示 6 张卡片（IPC、L3 缺失率、分核心占用、温度、内存带宽、分支预测失误），其余 4 项（帧时间、CPU 有效频率、功耗、VID 电压）可在「选择监控指标」中勾选，选择保存至 cards.txt。全部 10 项指标：
+## 能看什么
 
-| 指标 | 数据来源 |
+| 看什么 | 从哪儿来 |
 |---|---|
 | IPC、L3 缺失率、分核心占用、CPU 有效频率 | AMD uProf PMU |
-| 帧时间 | DXGI ETW（需选择目标进程） |
+| 内存带宽（GB/s）、分支预测失误（‰） | AMD uProf |
+| 帧时间 | DXGI ETW（先选目标进程） |
 | 功耗 | PDH RAPL Package |
-| 温度（含每 CCD） | AMD SMN 0x00059800 |
-| VID 电压 | AMD SMN SVI2 遥测 |
-| 内存带宽 | uProf `Total Mem Bw (GB/s)` |
-| 分支预测失误率 | uProf `Retired Branches Mispredicted (pti)` |
+| 温度（含每 CCD） | 自己读 SMN 0x00059800 |
+| VID 电压 | 自己读 SMN SVI2 遥测 |
 
-### 报告页
+monitor 页默认只有 6 张卡：IPC、L3 缺失率、分核心占用、温度、内存带宽、分支预测失误。
+其余的（帧时间、有效频率、功耗、VID）点左下角「选择监控指标」勾上就行，它记在 cards.txt 里，下次还在。
 
-按 Start 开始记录一份报告，按 Stop 结束并保存。界面由三部分组成：
+报告页：左边是历史报告（能滚、能搜、能收藏、能筛选、能批量删），右边是这一份的 KPI、3×3 指标卡和结论。点任意一张卡进去看这一项的时间序列——鼠标移上去有十字线和读数。
+「分核占用」再点一层是每个核心的小卡片，再点某个核心才是它自己的曲线。总览里只画六核平均。
 
-- 左侧：按日期分组的历史报告列表
-- 右侧顶部：概览 KPI（平均 IPC、帧时间 p99、平均有效频率、最高温度）
-- 右侧主体：3 × 3 指标卡（当前值、avg / p99 / max、迷你曲线）与结论、建议
+报告页头部：「对比」两份报告（Δ 表格）、「导出」CSV、「删除」、重播动效。
 
-支持逐级下钻：
+## 温度 / 电压是怎么来的
 
-- 点击任一指标卡进入指标详情：时间序列大图、悬停十字线读数、最大值标记、统计值与解读文字
-- 帧时间详情：平均帧时间、1% Low（p99）、最大帧时间、样本数（均附折算 FPS）；超过 `max(1.35 × 平均值, 12 ms)` 的采样标记为卡顿点
-- 结论与建议：按实测最高有效频率给出 PBO +0.2 GHz 的目标频率；平均温度持续高于 72 °C 时，平均电压高于 1.36 V 建议降低电压，低于 1.36 V 建议检查散热
-- 点击「分核占用」进入各核心子目录（每核心一张卡片，含状态标签与迷你曲线），再点击某核心进入单核详情；报告总览中的分核占用仅显示各核心平均值
+不是估的。用户态直接读 AMD SMN 寄存器：
 
-### 处理器页
+- 温度：`0x00059800`，`((v >> 21) & 0x7FF) × 0.125`；bit19 置位或 bits[17:16]==3 时再减 49 °C（同 Linux k10temp）
+- 每 CCD：`0x00059800 + ccd_offset + 4·i`，bit11 有效，`(v & 0x7FF) × 0.125 − 49`
+- VID：`0x0005A010`，`code = (raw >> 16) & 0xFF`，`V = 1.550 − 0.00625 × code`（同 LibreHardwareMonitor）
+- 走法：inpoutx64 驱动把 MMCONFIG 物理内存映射进来 → PCI 配置空间 D0F0 的 `0x60` 写 SMN 地址、`0x64` 读数据
 
-- 逻辑核心勾选（最多 64 个，可覆盖双 CCD 的 24 / 32 线程配置）
-- uProf 引擎路径设置
+Zen4 高型号和 Zen5（9900X3D 之类）用的是 SVI3，不是 SVI2，所以那里 VID 显示不可用——不知道的就写不知道，不硬编。
 
-### 其他
-
-- 6 步新手引导（顶栏「引导」可重播）
-- 核心勾选状态持久化至 `%LOCALAPPDATA%\PerfMonitor\cores.txt`
-- 单实例运行
-
-## 安装
-
-运行 `PerfMonitor-Setup.exe`，安装过程需管理员权限，将执行以下操作：
-
-- 安装到 `%LOCALAPPDATA%\Programs\PerfMonitor\`
-- 创建桌面与开始菜单快捷方式
-- 注册并启动内置的 `inpoutx64` 内核驱动（用于 SMN 访问）
-- 卸载时移除快捷方式、安装目录及驱动服务
-
-支持静默安装 `/S` 与卸载 `/uninstall`。
-
-## 使用
-
-1. 启动程序，监控页自动开始采集
-2. 点击 **Start** 开始记录报告；点击 **Stop** 结束并保存至「报告」
-3. 在「报告」页选择报告与指标查看详情
-
-## 依赖
-
-- **AMD uProf**（`AMDuProfPcm.exe` 及 PMU 驱动）：获取 IPC、L3 缺失率、分核心占用、内存带宽等 PMU 指标所必需。未安装时程序仍可运行，但上述指标不可用
-- 温度、VID 及内核访问驱动均由安装包内置，无其他第三方依赖
-
-## 传感器读取实现
-
-温度与电压在用户态直接读取 AMD SMN 寄存器：
-
-| 量 | SMN 地址 | 解码 |
-|---|---|---|
-| 温度 Tctl/Tdie | `0x00059800` | `t = ((v >> 21) & 0x7FF) × 0.125`；若 bit19 置位或 bits[17:16] == 3，则再减 49 °C（与 Linux k10temp 一致） |
-| 每 CCD 温度 | `0x00059800 + ccd_offset + 4·i` | bit11 为有效位，`(v & 0x7FF) × 0.125 − 49` °C。`ccd_offset`：F17h 为 0x154；F19h 7000 / 9000 为 0x308；F1Ah 为 0x1F0 / 0x308 |
-| VID（SVI2 TFN） | `0x0005A008` / `0x0005A010` | `code = (raw >> 16) & 0xFF`；`V = 1.550 − 0.00625 × code`（与 LibreHardwareMonitor 一致） |
-
-访问路径：通过 `inpoutx64.dll` 的 `MapPhysToLin` 映射 ACPI MCFG 提供的 MMCONFIG 物理内存，再经 PCI 配置空间 D0F0（bus 0、dev 0、fn 0）的 `0x60`（SMN 地址）与 `0x64`（数据）完成读写。
-
-## 实测数据
-
-测试环境：AMD Ryzen 5 3500X（Zen2 / AM4，CPUID family 0x17 model 0x71）。
+本机（3500X）实测大概是这样：
 
 ```
-IPC 0.943    L3 缺失率 29.36%   有效频率 3928 MHz   功耗 37.4 W
+IPC 0.943   L3 缺失率 29.36%   有效频率 3928 MHz   功耗 37.4 W
 温度 58.2 °C（avg 58.7 / p99 59.8 / max 60.0 · CCD1 56.5）
-VID 1.394 V  内存带宽 14.61 GB/s  分支预测失误 6.17 ‰
+VID 1.394 V   内存带宽 14.61 GB/s   分支预测失误 6.17 ‰
 ```
+
+## 装
+
+跑 `PerfMonitor-Setup.exe`（要一次管理员权限），装到 `%LOCALAPPDATA%\Programs\PerfMonitor\`，自带 `inpoutx64` 驱动和 DLL，建快捷方式。卸载只删它自己建的东西。
+
+**只有一个外部依赖：AMD uProf。** 它是 AMD 的闭源软件，我们不能打包。没装的话程序也能开，只是没有 IPC / L3 / 分核心占用 / 内存带宽 / 分支预测失误。
+
+## 给 Agent 的安装 / 启用指南
+
+如果别人把仓库地址发给你，照这个顺序做：
+
+1. **确认机器**：Windows 10/11 x64 + AMD Ryzen。
+2. **装 AMD uProf**（官方下载：https://www.amd.com/en/developer/uprof.html ；搜 AMDuProf 也行）。装完确认：
+   - `C:\Program Files\AMD\AMDuProf\bin\AMDuProfPcm.exe` 存在
+   - `C:\Program Files\AMD\AMDuProf\bin\Data\Config\0x<家族>_0x*.conf` 存在
+   - 服务 `AMDProfilerLoadService` 在跑（`sc query AMDProfilerLoadService`）
+3. **装 PerfMonitor**：运行 `PerfMonitor-Setup.exe`（会弹 UAC，选是）。它会装到 `%LOCALAPPDATA%\Programs\PerfMonitor\`，注册并启动 `inpoutx64` 驱动服务。
+4. **启动并确认 uProf 被认到**：
+   - 打开 PerfMonitor → 点左侧「处理器」→ 看「uProf 引擎: 已检测到 ✓」。没认到就点「选择 AMDuProfPcm.exe…」指到第 2 步那个 exe。
+   - 配置自动按 CPUID 的 family/model 去 `Data\Config` 里按范围匹配（7950X→`0x19_0x6.conf`，9900X3D→`0x1a_0x4.conf`，3500X 用同家族放宽）。处理器页「uProf 配置」也能手选（只列同家族那几份），选了会写 `%LOCALAPPDATA%\PerfMonitor\uprof_conf.txt`。
+5. **验证采集**：看 `%LOCALAPPDATA%\PerfMonitor\app.log`，出现 `drain: N samples (… cores=N …)` 就对了；监控页数字开始动。
+6. **排错**
+   - 日志里出现 `Configuration incompatible with platform. Model out of range` → 删掉 `%LOCALAPPDATA%\PerfMonitor\uprof_conf.txt` 重开（说明手选错了不匹配的配置）。
+   - 温度/VID 显示不可用 → `sc query inpoutx64` 看驱动在不在跑；重装一次 Setup 即可。
+   - 没有 uProf → 只有频率、功耗、温度、VID 和备用核心占用；其它指标空着是正常的。
+7. **数据在哪**：`%LOCALAPPDATA%\PerfMonitor\`（`app.log`、`reports\report_*.txt`、`cards.txt`、`cores.txt`、`favorites.txt`、`uprof_path.txt`、`uprof_conf.txt`、`onboarded.flag`）。本程序不联网。
 
 ## 构建
 
-需要 Visual Studio Build Tools（MSVC x64）：
+Visual Studio Build Tools（MSVC x64）+ Windows SDK：
 
 ```bat
-build.bat            :: 输出 build\PerfMonitor.exe
+build.bat            :: 输出 build\PerfMonitor.exe（vswhere 找 vcvars）
 ```
 
-源码结构：
+源码：`src\main.cpp`（UI/报告/引导）、`uprof.*`（uProf 采集与 CSV 解析）、`frames.*`（DXGI ETW 帧时间）、`sysmon.*`（PDH + SMN 温度/VID）、`installer\`（安装器）、`docs\`（截图、PPT、介绍视频）。
 
-```
-src\main.cpp     UI / 页面 / 报告 / 引导
-src\uprof.*      AMDuProfPcm 采集与 CSV 解析
-src\frames.*     DXGI ETW 帧时间
-src\sysmon.*     PDH 频率 / 功耗 + AMD SMN 温度 / VID
-installer\       单文件安装器（内嵌程序、驱动、DLL）
-```
+## 还没做的
 
-## 已知限制
-
-- 仅支持 AMD Ryzen 平台；帧时间需先选择目标进程
-- 旧版本保存的报告不包含分核占用、内存占用、温度、VID 序列，对应卡片显示「无数据」
-- uProf 约每秒启动一次 `AMDuProfPcm.exe`，会带来额外的系统开销
+都在 `TODO.md` 里。不知道的就写不知道，不烂尾。
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)；第三方致谢见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
