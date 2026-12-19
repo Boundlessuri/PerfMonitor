@@ -72,6 +72,8 @@ VID 1.394 V   内存带宽 14.61 GB/s   分支预测失误 6.17 ‰
 
 **唯一的外部依赖是 AMD uProf。** 它为 AMD 闭源软件，不能打包。未安装时程序仍可运行，只是没有 IPC、L3、分核心占用、内存带宽、分支预测失误率。
 
+AMD uProf 下载：https://www.amd.com/zh-cn/developer/uprof.html （英文页面：https://www.amd.com/en/developer/uprof.html ）
+
 ## Agent 安装与启用步骤
 
 1. 系统：Windows 10/11 x64，AMD Ryzen。
