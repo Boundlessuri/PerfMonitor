@@ -646,6 +646,7 @@ static void VecStats(const std::vector<float>& v, double& avg, double& p99, doub
 }
 
 static void DrawReportCores(HDC dc, RECT rp, double now) {
+    g_detSer = nullptr;
     const ReportDetail& d = g_st.detail;
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
     FillRound(dc, g_repBackRect, C_BG, C_BORDER, 8);
@@ -861,6 +862,7 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
 }
 
 static void DrawReports(HDC dc, RECT body, double now) {
+    g_detSer = nullptr;
     RECT lp{ body.left, body.top, body.left + 272, body.bottom };
     FillRound(dc, lp, C_CARD, C_BORDER, 12);
     TextAt(dc, lp.left + 16, lp.top + 14, L"历史报告", C_TEXT, g_fH1);
@@ -1923,7 +1925,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSEMOVE: {
         g_mousePos.x = GET_X_LPARAM(lp); g_mousePos.y = GET_Y_LPARAM(lp);
-        if (g_detSer) InvalidateRect(hwnd, nullptr, FALSE);
+        if (g_detSer && !IsIconic(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
     case WM_LBUTTONDOWN: {
