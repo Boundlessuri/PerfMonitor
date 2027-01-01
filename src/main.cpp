@@ -578,6 +578,7 @@ static void SaveReport(double fromT) {
     dump(L"series_temp", g_st.temp);
     dump(L"series_vid", g_st.vid);
     dump(L"series_mem", g_st.memPct);
+    dump(L"series_membw", g_st.memBw);
     for (size_t ci = 0; ci < g_st.util.size() && ci < 64; ++ci) {
         wchar_t kk[32]; swprintf_s(kk, L"series_core%zu", ci);
         dump(kk, g_st.util[ci]);
@@ -669,6 +670,7 @@ static void LoadReportDetail(int idx) {
         else if (k == L"series_temp") parseSeries(g_st.detail.tempSeries);
         else if (k == L"series_vid") parseSeries(g_st.detail.vidSeries);
         else if (k == L"series_mem") parseSeries(g_st.detail.memSeries);
+        else if (k == L"series_membw") parseSeries(g_st.detail.memBwSeries);
         else if (k.rfind(L"series_core", 0) == 0 && k.size() > 11) {
             int ci = _wtoi(k.c_str() + 11);
             if (ci >= 0 && ci < 64) {
@@ -823,7 +825,7 @@ static void DrawReportDetail(HDC dc, RECT rp, double now) {
         for (size_t i = 0; i < nn; ++i) { float sum = 0; int cnt = 0; for (auto& cs : d.coreSeries) if (i < cs.size()) { sum += cs[i]; ++cnt; } s_coreAvg[i] = cnt ? sum / cnt : 0.0f; }
         name = L"分核占用（各核心平均）"; ser = &s_coreAvg; dec = 1; col = C_CYAN; unit = L" %"; break;
     }
-    case 8: name = L"内存使用率"; ser = &d.memSeries; dec = 1; col = C_PURPLE; unit = L" %"; break;
+    case 8: name = L"内存带宽"; ser = &d.memBwSeries; dec = 2; col = C_CYAN; unit = L" GB/s"; break;
     default: name = L"该指标暂无数据"; break;
     }
     g_repBackRect = RECT{ rp.left + 16, rp.top + 10, rp.left + 124, rp.top + 36 };
@@ -1223,7 +1225,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         { L"温度", &d.tempSeries, 1, C_RED, L" °C" },
         { L"VID 电压", &d.vidSeries, 3, C_YELLOW, L" V" },
         { L"分核占用", nullptr, 1, C_CYAN, L" %" },
-        { L"内存使用率", nullptr, 1, C_MUTED, L" %" },
+        { L"内存带宽", nullptr, 2, C_CYAN, L" GB/s" },
     };
     std::vector<float> coreAvg;
     if (!d.coreSeries.empty()) {
@@ -1232,7 +1234,7 @@ static void DrawReports(HDC dc, RECT body, double now) {
         for (size_t i = 0; i < nn; ++i) { float sum = 0; int cnt = 0; for (auto& cs : d.coreSeries) if (i < cs.size()) { sum += cs[i]; ++cnt; } coreAvg[i] = cnt ? sum / cnt : 0.0f; }
         mc[7].ser = &coreAvg;
     }
-    if (!d.memSeries.empty()) mc[8].ser = &d.memSeries;
+    if (!d.memBwSeries.empty()) mc[8].ser = &d.memBwSeries;
     int mw = (rp.right - rp.left - 36 - 20) / 3;
     int mh = 108, gx = 10, gy = 10;
     int mtop = rp.top + 140;
@@ -1987,7 +1989,8 @@ static void HandleClick(HWND hwnd, int x, int y) {
                 fwprintf(mf, L"| 样本数 | %d | %d | %+d |\n", a.samples, b.samples, b.samples - a.samples);
                 fclose(mf);
             }
-            g_st.statusDetail = L"已导出 Markdown：" + outp; InvalidateRect(hwnd, nullptr, FALSE); return; }
+            g_st.statusDetail = L"已导出 Markdown：" + outp; InvalidateRect(hwnd, nullptr, FALSE);
+            if (MessageBoxW(hwnd, (L"已导出 Markdown：\n" + outp + L"\n\n是否打开所在文件夹？").c_str(), L"导出完成", MB_YESNO | MB_ICONINFORMATION) == IDYES) { std::wstring args = L"/select,"" + outp + L"""; ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL); } return; }
         if (g_repCompare && PtInRect(&g_repPdfBtn, pt)) { g_st.statusDetail = L"PDF 打印未实现：已提供 Markdown 与 CSV 导出。"; InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (PtInRect(&g_repAllBtn, pt)) { g_repFilter = 0; g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return; }
         if (PtInRect(&g_repFavBtn, pt)) { g_repFilter = 1 - g_repFilter; g_repScroll = 0; InvalidateRect(hwnd, nullptr, FALSE); return; }
@@ -1999,10 +2002,11 @@ static void HandleClick(HWND hwnd, int x, int y) {
             FILE* cf = nullptr; if (_wfopen_s(&cf, outp.c_str(), L"w, ccs=UTF-8") == 0 && cf) {
                 fwprintf(cf, L"metric,t_rel_s,value\n");
                 auto dumpCsv = [&](const wchar_t* nm, const std::vector<float>& v) { if (v.size() < 2) return; for (size_t i = 0; i < v.size(); ++i) { double tt = -(double)(v.size() - 1 - i) * (d.s.duration / (double)(v.size() - 1)); fwprintf(cf, L"%s,%.3f,%.5f\n", nm, tt, (double)v[i]); } };
-                dumpCsv(L"ipc", d.ipcSeries); dumpCsv(L"l3_miss_pct", d.l3Series); dumpCsv(L"eff_mhz", d.effSeries); dumpCsv(L"power_w", d.powerSeries); dumpCsv(L"temp_c", d.tempSeries); dumpCsv(L"vid_v", d.vidSeries); dumpCsv(L"frame_ms", d.frameSeries);
+                dumpCsv(L"ipc", d.ipcSeries); dumpCsv(L"l3_miss_pct", d.l3Series); dumpCsv(L"eff_mhz", d.effSeries); dumpCsv(L"power_w", d.powerSeries); dumpCsv(L"temp_c", d.tempSeries); dumpCsv(L"vid_v", d.vidSeries); dumpCsv(L"frame_ms", d.frameSeries); dumpCsv(L"mem_bw_gbs", d.memBwSeries); dumpCsv(L"mem_usage_pct", d.memSeries);
                 fclose(cf);
             }
-            g_st.statusDetail = L"已导出 CSV：" + outp; InvalidateRect(hwnd, nullptr, FALSE); return; }
+            g_st.statusDetail = L"已导出 CSV：" + outp; InvalidateRect(hwnd, nullptr, FALSE);
+            if (MessageBoxW(hwnd, (L"已导出 CSV：\n" + outp + L"\n\n是否打开所在文件夹？").c_str(), L"导出完成", MB_YESNO | MB_ICONINFORMATION) == IDYES) { std::wstring args = L"/select,"" + outp + L"""; ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL); } return; }
         if (PtInRect(&g_repDelBtn, pt) && g_st.detail.loaded) {
             if (MessageBoxW(hwnd, (L"确定删除报告 " + g_st.detail.s.name + L" 吗？此操作不可恢复。").c_str(), L"删除报告", MB_YESNO | MB_ICONWARNING) != IDYES) return;
             std::wstring fpath = g_st.detail.s.file; if (GetFileAttributesW(fpath.c_str()) == INVALID_FILE_ATTRIBUTES) fpath = ReportDir() + L"\\" + g_st.detail.s.file;

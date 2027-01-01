@@ -49,6 +49,7 @@ struct ReportDetail {
     std::vector<float> ipcSeries, frameSeries, l3Series, effSeries, powerSeries, tempSeries, vidSeries;
     std::vector<std::vector<float>> coreSeries;
     std::vector<float> memSeries;
+    std::vector<float> memBwSeries;
     bool loaded = false;
 };
 
